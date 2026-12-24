@@ -1,0 +1,57 @@
+[package]
+name = "vrctogether"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+license = "GPL-3.0-or-later"
+description = "Shared homes and party invites for VRChat on Windows"
+publish = false
+
+[build-dependencies]
+tauri-build = { version = "2.8", features = [] }
+
+[dependencies]
+futures-util = "0.3"
+qrcode = { version = "0.15", default-features = false }
+reqwest = { version = "0.13", default-features = false, features = ["rustls", "cookies", "json", "stream", "system-proxy"] }
+semver = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sysinfo = { version = "0.39", default-features = false, features = ["system"] }
+tauri = { version = "2.13", features = ["image-png", "tray-icon"] }
+tauri-plugin-autostart = "2.7"
+tauri-plugin-single-instance = "2.5"
+tauri-plugin-updater = { version = "2.14", default-features = false, features = ["system-proxy"] }
+tempfile = "3"
+tokio = { version = "1", features = ["fs", "io-util", "macros", "net", "process", "sync", "time"] }
+url = "2"
+uuid = { version = "1", features = ["v4"] }
+windows-registry = "0.6"
+windows-sys = { version = "0.61", features = ["Win32_System_Pipes", "Win32_UI_WindowsAndMessaging"] }
+
+[dev-dependencies]
+base64 = "0.22"
+minisign = "0.10"
+
+[lints.rust]
+unknown_lints = "deny"
+
+[lints.clippy]
+all = { level = "deny", priority = -1 }
+dbg_macro = "deny"
+todo = "deny"
+unimplemented = "deny"
+undocumented_unsafe_blocks = "deny"
+unnecessary_safety_comment = "deny"
+allow_attributes = "deny"
+allow_attributes_without_reason = "deny"
+print_stdout = "deny"
+print_stderr = "deny"
+
+[profile.release]
+strip = true
+lto = "thin"
+codegen-units = 8
+
+[profile.dev]
+debug = 0

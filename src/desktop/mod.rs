@@ -1,0 +1,305 @@
+mod account;
+mod commands;
+mod job;
+mod platform;
+mod steam;
+mod storage;
+mod travel;
+mod tray;
+mod update;
+mod view;
+
+use account::Auth;
+use commands::Request;
+use job::Job;
+use platform::Game;
+use std::{collections::BTreeMap, path::PathBuf, time::Duration};
+use sysinfo::System;
+use tauri::{AppHandle, Emitter, EventTarget, Manager, WindowEvent};
+use tauri_plugin_autostart::ManagerExt;
+use tokio::{
+    sync::mpsc,
+    time::{self, Instant},
+};
+use travel::{InviteOutcome, InviteWave};
+use tray::Tray;
+use update::Updates;
+use view::Notice;
+use vrctogether::{
+    api::{Contact, Failure, Invite},
+    config::Settings,
+    links::UserId,
+    session::{Action, Session},
+    tail::Tail,
+};
+
+enum Exit {
+    Quit,
+    Update,
+}
+
+struct Controller {
+    app: AppHandle,
+    config_path: PathBuf,
+    log_dir: PathBuf,
+    cfg: Settings,
+    config_error: Option<&'static str>,
+    startup: bool,
+    system: System,
+    game: Option<Game>,
+    tail: Option<Tail>,
+    log_error: bool,
+    started: Instant,
+    session: Session,
+    pending_action: Option<Action>,
+    auth: Auth,
+    directory: Vec<Contact>,
+    directory_loaded: bool,
+    directory_fetched: Option<Instant>,
+    directory_error: Option<String>,
+    directory_job: Job<Result<Vec<Contact>, Failure>>,
+    updates: Updates,
+    feedback: Option<Notice>,
+    last_send: Option<Instant>,
+    last_wave_multi: bool,
+    inviting: Job<Result<Invite, Failure>>,
+    wave: Option<InviteWave>,
+    invite_states: BTreeMap<UserId, InviteOutcome>,
+    opening: Job<Result<(), &'static str>>,
+    reason: Option<travel::Reason>,
+    steam: Job<Result<steam::Outcome, &'static str>>,
+    steam_idle: Option<Instant>,
+    steam_checked: Option<Instant>,
+    steam_message: Option<Notice>,
+    exit: Option<Exit>,
+}
+
+impl Controller {
+    fn new(app: AppHandle, dir: PathBuf, log_dir: PathBuf) -> Self {
+        let updates = Updates::new(&app);
+        let auth = Auth::new(updates.agent());
+        let config_path = dir.join("settings.json");
+        let startup = app.autolaunch().is_enabled().unwrap_or(false);
+        Self {
+            app,
+            config_path,
+            log_dir,
+            cfg: Settings::default(),
+            config_error: None,
+            startup,
+            system: System::new(),
+            game: None,
+            tail: None,
+            log_error: false,
+            started: Instant::now(),
+            session: Session::default(),
+            pending_action: None,
+            auth,
+            directory: Vec::new(),
+            directory_loaded: false,
+            directory_fetched: None,
+            directory_error: None,
+            directory_job: Job::default(),
+            updates,
+            feedback: None,
+            last_send: None,
+            last_wave_multi: false,
+            inviting: Job::default(),
+            wave: None,
+            invite_states: BTreeMap::new(),
+            opening: Job::default(),
+            reason: None,
+            steam: Job::default(),
+            steam_idle: None,
+            steam_checked: None,
+            steam_message: None,
+            exit: None,
+        }
+    }
+
+    pub(super) fn clear_directory(&mut self) {
+        self.directory_job.cancel();
+        self.directory.clear();
+        self.directory_loaded = false;
+        self.directory_fetched = None;
+        self.directory_error = None;
+    }
+
+    fn directory_done(&mut self, result: Result<Result<Vec<Contact>, Failure>, &'static str>) {
+        match result {
+            Ok(Ok(contacts)) => {
+                self.directory = contacts;
+                self.directory_loaded = true;
+                self.directory_fetched = Some(Instant::now());
+                self.directory_error = None;
+            }
+            Ok(Err(err)) => {
+                self.auth.failure(err);
+                if self.auth.account.is_none() {
+                    self.clear_directory();
+                    self.session.auto_invite = false;
+                }
+                self.directory_error = Some(err.message());
+            }
+            Err(msg) => {
+                self.directory_error = Some(msg.into());
+            }
+        }
+    }
+
+    fn tick(&mut self, initial: bool, quiet: bool) {
+        let (game, steam) = platform::processes(&mut self.system);
+        if self.game != game {
+            self.cancel_travel();
+            self.game = game;
+            self.log_error = false;
+            self.last_send = None;
+            self.last_wave_multi = false;
+            self.session = Session::default();
+            self.session.local_user = self.auth.account.as_ref().map(|(_, a)| a.id.clone());
+            self.tail = game.map(|g| Tail::new(&self.log_dir, g.since, initial));
+            if game.is_some() {
+                if self.cfg.show_on_launch && !quiet {
+                    platform::show(&self.app, false);
+                }
+                self.log("INFO", "VRChat started. Automatic invites are off.");
+            } else {
+                if !self.auth.job.busy()
+                    && let Some(window) = self.app.get_webview_window("main")
+                {
+                    let _ = window.hide();
+                }
+                self.log("INFO", "VRChat closed.");
+            }
+        }
+        let start = Instant::now();
+        while self.poll_log() && start.elapsed() < Duration::from_millis(16) {}
+        self.steam_tick(steam);
+        if self.cfg.auto_updates {
+            self.updates.tick(&self.app);
+        }
+    }
+
+    async fn run(
+        mut self,
+        mut rx: mpsc::Receiver<Request>,
+        mut tray: Tray,
+        watch: bool,
+        quiet: bool,
+    ) {
+        self.refresh();
+        self.tick(true, quiet || !watch);
+        if !watch && !quiet {
+            platform::show(&self.app, true);
+        }
+        let mut last = None;
+        let mut interval = time::interval(Duration::from_millis(500));
+        interval.set_missed_tick_behavior(time::MissedTickBehavior::Skip);
+        let mut checked = Instant::now();
+        loop {
+            if let Some(exit) = self.exit.take() {
+                self.finish_exit(exit).await;
+            }
+            let view = self.view();
+            if last.as_ref() != Some(&view) {
+                if tray.refresh(&view).is_err() {
+                    self.log("WARN", "Couldn’t refresh the tray.");
+                }
+                let _ = self
+                    .app
+                    .emit_to(EventTarget::webview_window("main"), "state", &view);
+                last = Some(view);
+            }
+            tokio::select! {
+                _ = interval.tick() => {
+                    if checked.elapsed() >= Duration::from_secs(5) {
+                        self.refresh();
+                        checked = Instant::now();
+                    }
+                    self.tick(false, false);
+                },
+                req = rx.recv() => match req { Some(req) => self.on_request(req), None => return },
+                r = self.auth.job.finish() => {
+                    let prev_id = self.local_account_id().cloned();
+                    self.auth.complete(&self.app, r);
+                    let next_id = self.local_account_id().cloned();
+                    if prev_id != next_id {
+                        self.clear_directory();
+                    }
+                    if let Some(id) = next_id {
+                        self.session.local_user.get_or_insert(id);
+                    }
+                },
+                r = self.directory_job.finish() => self.directory_done(r),
+                r = self.updates.job.finish() => self.updates.complete(r),
+                r = self.inviting.finish() => self.sent(r),
+                r = self.steam.finish() => self.steam_done(r),
+                r = self.opening.finish() => {
+                    self.reason = None;
+                    match r.and_then(|v| v) {
+                        Ok(()) => self.note("Confirm the instance in VRChat.", false),
+                        Err(e) => self.note(e, true),
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn has(args: &[String], flag: &str) -> bool {
+    args.iter().any(|a| a == flag)
+}
+
+fn navigation_guard() -> tauri::plugin::TauriPlugin<tauri::Wry> {
+    tauri::plugin::Builder::new("navigation-guard")
+        .on_navigation(|webview, url| match webview.label() {
+            "main" => account::allowed_main_url(url),
+            "signin" => account::allowed_signin_url(url),
+            _ => false,
+        })
+        .build()
+}
+
+pub fn run() {
+    let args: Vec<_> = std::env::args().collect();
+    let watch = has(&args, "--watch");
+    let quiet = has(&args, "--quiet-initial");
+    tauri::Builder::default()
+        .plugin(navigation_guard())
+        .plugin(tauri_plugin_single_instance::init(|app, args, _| {
+            if !has(&args, "--watch") && !has(&args, "--quiet-initial") {
+                platform::show(app, true);
+            }
+        }))
+        .plugin(
+            tauri_plugin_autostart::Builder::new()
+                .arg("--watch")
+                .build(),
+        )
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .invoke_handler(tauri::generate_handler![commands::dispatch])
+        .on_window_event(|window, event| {
+            if window.label() == "main"
+                && let WindowEvent::CloseRequested { api, .. } = event
+            {
+                api.prevent_close();
+                let _ = window.hide();
+            }
+        })
+        .setup(move |app| {
+            let (tx, rx) = mpsc::channel(32);
+            app.manage(tx.clone());
+            let dir = app.path().app_local_data_dir()?;
+            std::fs::create_dir_all(&dir)?;
+            let logs = app
+                .path()
+                .home_dir()?
+                .join(r"AppData\LocalLow\VRChat\VRChat");
+            let tray = Tray::new(app.handle(), tx)?;
+            let controller = Controller::new(app.handle().clone(), dir, logs);
+            tauri::async_runtime::spawn(controller.run(rx, tray, watch, quiet));
+            Ok(())
+        })
+        .run(tauri::generate_context!())
+        .expect("VRC Together could not start");
+}

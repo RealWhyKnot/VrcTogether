@@ -1,0 +1,46 @@
+name: Bug report
+description: Something didn’t work as expected.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        For security issues, use the Security tab. Keep account IDs, private links, sign-in codes, raw logs and Steam files out of this report.
+  - type: input
+    id: version
+    attributes:
+      label: VRC Together version
+      description: Open Settings to find it. Mention if you built from source.
+    validations:
+      required: true
+  - type: input
+    id: windows
+    attributes:
+      label: Windows version
+  - type: dropdown
+    id: area
+    attributes:
+      label: Where did it happen?
+      options:
+        - Shared home
+        - Incoming invites
+        - Sending invites
+        - Sign-in
+        - Steam launch options
+        - Startup or tray
+        - Updates
+        - Something else
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: How can we reproduce it?
+      description: Include whether VRChat and Steam were running.
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: What happened, and what did you expect?
+    validations:
+      required: true

@@ -1,0 +1,15 @@
+allow-unwrap-in-tests = true
+avoid-breaking-exported-api = false
+disallowed-macros = [
+    { path = "log::trace", reason = "avoid unstructured log macros" },
+    { path = "log::debug", reason = "avoid unstructured log macros" },
+    { path = "log::info", reason = "avoid unstructured log macros" },
+    { path = "log::warn", reason = "avoid unstructured log macros" },
+    { path = "log::error", reason = "avoid unstructured log macros" },
+    { path = "log::log", reason = "avoid unstructured log macros" },
+]
+disallowed-methods = [
+    { path = "reqwest::Client::new", reason = "build a client with explicit timeouts and TLS settings" },
+    { path = "reqwest::get", reason = "use a configured client with explicit timeouts and TLS settings" },
+    { path = "tokio::sync::mpsc::unbounded_channel", reason = "use a bounded mpsc::channel" },
+]

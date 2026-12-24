@@ -1,0 +1,16 @@
+name: Feature request
+description: Suggest an improvement to VRC Together.
+body:
+  - type: textarea
+    id: need
+    attributes:
+      label: What are you trying to do?
+      description: Describe a situation where the current controls get in the way. Use fictional names and leave out private links.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: What would help?
+    validations:
+      required: true

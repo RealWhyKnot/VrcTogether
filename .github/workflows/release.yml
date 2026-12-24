@@ -1,0 +1,151 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing release tag to build (vYYYY.M.D.N, vYYYY.M.D.N-beta, or vX.Y.Z)
+        required: true
+        type: string
+  workflow_call:
+    inputs:
+      tag:
+        required: true
+        type: string
+    secrets:
+      TAURI_SIGNING_PRIVATE_KEY:
+        required: false
+      TAURI_SIGNING_PRIVATE_KEY_PASSWORD:
+        required: false
+      TAURI_SIGNING_PUBLIC_KEY:
+        required: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Publish ${{ inputs.tag || github.ref_name }}
+    runs-on: windows-latest
+    timeout-minutes: 60
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          fetch-tags: true
+          ref: ${{ inputs.tag || github.ref }}
+
+      - name: Resolve tag
+        id: tag
+        uses: RealWhyKnot/workflows/resolve-tag@v1
+        with:
+          tag: ${{ env.RELEASE_TAG }}
+          tag-pattern: '^v(\d{4}\.\d+\.\d+\.\d+|\d+\.\d+\.\d+)(-beta)?$'
+          prerelease-pattern: '^v(\d{4}\.\d+\.\d+\.\d+|\d+\.\d+\.\d+)-beta$'
+
+      - name: Set up Rust
+        uses: RealWhyKnot/workflows/setup-rust@v1
+        with:
+          cache: 'false'
+
+      - name: Install Tauri CLI
+        shell: pwsh
+        run: |
+          cargo install tauri-cli --version 2.13.1 --locked
+          if ($LASTEXITCODE -ne 0) { throw "tauri-cli install failed ($LASTEXITCODE)" }
+
+      - name: Package
+        id: package
+        shell: pwsh
+        env:
+          RELEASE_VERSION: ${{ steps.tag.outputs.version }}
+          IS_PRERELEASE: ${{ steps.tag.outputs.prerelease }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          TAURI_SIGNING_PUBLIC_KEY: ${{ secrets.TAURI_SIGNING_PUBLIC_KEY }}
+        run: |
+          $dist = Join-Path $env:RUNNER_TEMP 'dist'
+          $packageArgs = @{
+            Repository = $env:GITHUB_REPOSITORY
+            Version    = $env:RELEASE_VERSION
+            DistRoot   = $dist
+          }
+          if ($env:IS_PRERELEASE -eq 'true') {
+            $packageArgs.AllowUnsigned = $true
+          }
+          $global:LASTEXITCODE = 0
+          & ./scripts/package.ps1 @packageArgs
+          if ($LASTEXITCODE -ne 0) { throw "package.ps1 failed ($LASTEXITCODE)" }
+
+          $outDir = Join-Path $dist "v$($env:RELEASE_VERSION)"
+          $name = "VrcTogether-$($env:RELEASE_VERSION)-x64-setup.exe"
+          $setup = Join-Path $outDir $name
+          if (-not (Test-Path -LiteralPath $setup -PathType Leaf)) {
+            throw "Missing packaged installer at $setup"
+          }
+          $sizeMiB = [math]::Round((Get-Item -LiteralPath $setup).Length / 1MB, 2)
+          $extras = [System.Collections.Generic.List[string]]::new()
+          foreach ($candidate in @("$name.sig", 'latest.json', 'SHA256SUMS')) {
+            $full = Join-Path $outDir $candidate
+            if (Test-Path -LiteralPath $full -PathType Leaf) {
+              $extras.Add($full)
+            }
+          }
+          [IO.File]::AppendAllText($env:GITHUB_OUTPUT, "setup=$setup`nname=$name`nsize=$sizeMiB`nextras<<EOF`n$($extras -join "`n")`nEOF`n")
+
+      - name: Checksums
+        id: checksums
+        uses: RealWhyKnot/workflows/checksums@v1
+        with:
+          archives: ${{ steps.package.outputs.setup }}
+          manifest: 'false'
+          sidecar: 'true'
+
+      - name: Build release notes
+        id: notes
+        uses: RealWhyKnot/workflows/release-notes@v1
+        with:
+          tag: ${{ steps.tag.outputs.tag }}
+          title: VRC Together ${{ steps.tag.outputs.tag }}
+          extra: |
+            ### Download
+
+            - `${{ steps.package.outputs.name }}` (${{ steps.package.outputs.size }} MiB)
+            - SHA256 `${{ steps.checksums.outputs.sha256 }}`
+
+      - name: Publish release
+        uses: RealWhyKnot/workflows/publish-release@v1
+        with:
+          tag: ${{ steps.tag.outputs.tag }}
+          notes-file: ${{ steps.notes.outputs.file }}
+          target: ${{ steps.tag.outputs.sha }}
+          prerelease: ${{ steps.tag.outputs.prerelease }}
+          draft-first: 'true'
+          verify-asset: ${{ steps.package.outputs.name }}
+          verify-sha256: ${{ steps.checksums.outputs.sha256 }}
+          assets: |
+            ${{ steps.package.outputs.setup }}
+            ${{ steps.checksums.outputs.sidecars }}
+            ${{ steps.package.outputs.extras }}
+
+      - name: Remove partial draft on failure
+        if: failure()
+        shell: pwsh
+        run: |
+          $draft = gh release view $env:RELEASE_TAG --repo $env:GITHUB_REPOSITORY --json isDraft --jq .isDraft 2>$null
+          if ($draft -eq 'true') { gh release delete $env:RELEASE_TAG --repo $env:GITHUB_REPOSITORY --yes 2>$null }
+          $global:LASTEXITCODE = 0

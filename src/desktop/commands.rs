@@ -1,0 +1,311 @@
+use super::{Controller, Exit, platform, steam, view::View};
+use serde::Deserialize;
+use std::time::Duration;
+use tauri::{Manager, State, WebviewWindow};
+use tauri_plugin_autostart::ManagerExt;
+use tokio::sync::{mpsc, oneshot};
+use vrctogether::{
+    config::Settings,
+    links::{Launch, UserId},
+};
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Flag {
+    AutoInvite,
+    OpenInvites,
+    RedirectHome,
+    ShowOnLaunch,
+    AutoUpdates,
+    StartWithWindows,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
+pub enum Command {
+    Snapshot,
+    Repair,
+    AddFriend {
+        profile: String,
+        name: String,
+    },
+    EditFriend {
+        current: UserId,
+        profile: String,
+        name: String,
+    },
+    ToggleFriend {
+        id: UserId,
+        active: bool,
+    },
+    RemoveFriend {
+        id: UserId,
+    },
+    LoadFriends {
+        #[serde(default)]
+        refresh: bool,
+    },
+    Home {
+        link: String,
+        name: String,
+    },
+    RemoveHome,
+    Import {
+        text: String,
+    },
+    Switch {
+        flag: Flag,
+        enabled: Option<bool>,
+    },
+    Invite {
+        #[serde(default)]
+        id: Option<UserId>,
+    },
+    CancelInvite,
+    OpenHome,
+    SignIn,
+    OpenSignIn,
+    CancelSignIn,
+    SignOut,
+    CheckUpdate,
+    InstallUpdate,
+    QueueSteam,
+    CancelSteam,
+    Quit,
+}
+
+pub struct Request {
+    pub action: Command,
+    pub reply: Option<oneshot::Sender<Result<View, String>>>,
+}
+
+pub type Sender = mpsc::Sender<Request>;
+
+#[tauri::command]
+pub async fn dispatch(
+    window: WebviewWindow,
+    tx: State<'_, Sender>,
+    action: Command,
+) -> Result<View, String> {
+    if window.label() != "main"
+        || !window
+            .url()
+            .is_ok_and(|u| super::account::allowed_main_url(&u))
+    {
+        return Err("Open the desktop app to continue.".into());
+    }
+    let (reply, result) = oneshot::channel();
+    tx.try_send(Request {
+        action,
+        reply: Some(reply),
+    })
+    .map_err(|_| "The app is busy. Try again.")?;
+    tokio::time::timeout(Duration::from_secs(10), result)
+        .await
+        .map_err(|_| "The app didn’t respond. Try again.")?
+        .map_err(|_| "The app has closed.")?
+}
+
+impl Controller {
+    pub fn act(&mut self, cmd: Command) -> Result<(), &'static str> {
+        let mut next = self.cfg.clone();
+        match cmd {
+            Command::Snapshot => return Ok(()),
+            Command::Repair => return self.repair(),
+            Command::AddFriend { profile, name } => next.add_friend(&profile, &name)?,
+            Command::EditFriend {
+                current,
+                profile,
+                name,
+            } => next.update_friend(&current, &profile, &name)?,
+            Command::ToggleFriend { id, active } => next.set_friend_active(&id, active)?,
+            Command::RemoveFriend { id } => next.remove_friend(&id)?,
+            Command::LoadFriends { refresh } => return self.load_directory(refresh),
+            Command::Home { link, name } => {
+                next.set_home(&link, &name)?;
+                if self.cfg.home.is_none() {
+                    next.redirect_home = true;
+                }
+            }
+            Command::RemoveHome => {
+                next.home = None;
+                next.pending_steam_user = None;
+                next.redirect_home = false;
+            }
+            Command::Import { text } => {
+                next = next.import(&text)?;
+            }
+            Command::Switch { flag, enabled } => return self.switch(next, flag, enabled),
+            Command::Invite { id } => return self.invite(false, id),
+            Command::CancelInvite => {
+                self.cancel_invite();
+                return Ok(());
+            }
+            Command::OpenHome => {
+                let link = self.home_link()?;
+                return self.open(link, super::travel::Reason::Manual);
+            }
+            Command::SignIn => return self.auth.start(),
+            Command::OpenSignIn => return self.auth.page(&self.app),
+            Command::CancelSignIn => {
+                if !self.auth.signing_out {
+                    self.auth.cancel(&self.app);
+                }
+                return Ok(());
+            }
+            Command::SignOut => {
+                self.session.auto_invite = false;
+                self.inviting.cancel();
+                self.wave = None;
+                self.invite_states.clear();
+                self.clear_directory();
+                self.feedback = None;
+                self.auth.sign_out(&self.app);
+                return Ok(());
+            }
+            Command::CheckUpdate => return self.updates.check(&self.app),
+            Command::InstallUpdate => {
+                if self.steam.busy() || platform::processes(&mut self.system).0.is_some() {
+                    return Err("Close VRChat and finish Steam changes first.");
+                }
+                if !self.updates.staged() {
+                    return Err("Check for updates first.");
+                }
+                self.exit = Some(Exit::Update);
+                return Ok(());
+            }
+            Command::QueueSteam => {
+                self.home_link()?;
+                next.pending_steam_user = Some(steam::active_user()?);
+            }
+            Command::CancelSteam => next.pending_steam_user = None,
+            Command::Quit => {
+                self.exit = Some(Exit::Quit);
+                return Ok(());
+            }
+        }
+        self.save(next)
+    }
+
+    fn load_directory(&mut self, refresh: bool) -> Result<(), &'static str> {
+        let Some((api, _)) = self.auth.account.as_ref() else {
+            return Err("Sign in to VRChat first.");
+        };
+        if self.directory_job.busy() {
+            return Ok(());
+        }
+        let min_age = if refresh {
+            Duration::from_secs(5)
+        } else {
+            Duration::from_secs(60)
+        };
+        if self.directory_loaded
+            && self
+                .directory_fetched
+                .is_some_and(|at| at.elapsed() < min_age)
+        {
+            return Ok(());
+        }
+        self.auth.ready()?;
+        self.directory_error = None;
+        let api = api.clone();
+        self.directory_job.start(async move { api.friends().await });
+        Ok(())
+    }
+
+    fn switch(
+        &mut self,
+        mut next: Settings,
+        flag: Flag,
+        enabled: Option<bool>,
+    ) -> Result<(), &'static str> {
+        let target = |value: bool| enabled.unwrap_or(!value);
+        match flag {
+            Flag::AutoInvite => {
+                let value = target(self.session.auto_invite);
+                if value && !self.can_auto() {
+                    return Err("Sign in, add a friend and start VRChat first.");
+                }
+                self.session.auto_invite = value;
+                if !value && self.wave.as_ref().is_some_and(|w| w.automatic) {
+                    self.inviting.cancel();
+                    self.wave = None;
+                }
+                self.feedback = None;
+                return Ok(());
+            }
+            Flag::OpenInvites => next.open_invites = target(next.open_invites),
+            Flag::RedirectHome => next.redirect_home = target(next.redirect_home),
+            Flag::ShowOnLaunch => next.show_on_launch = target(next.show_on_launch),
+            Flag::AutoUpdates => next.auto_updates = target(next.auto_updates),
+            Flag::StartWithWindows => {
+                let item = self.app.autolaunch();
+                let value = target(self.startup);
+                if value { item.enable() } else { item.disable() }
+                    .map_err(|_| "Couldn’t change Windows startup.")?;
+                self.startup = value;
+                return Ok(());
+            }
+        }
+        self.save(next)
+    }
+
+    fn home_link(&self) -> Result<Launch, &'static str> {
+        self.cfg
+            .home
+            .as_ref()
+            .map(|h| h.link.clone())
+            .ok_or("Choose a home instance first.")
+    }
+
+    pub(super) async fn finish_exit(&mut self, exit: Exit) {
+        self.session.auto_invite = false;
+        self.cancel_travel();
+        self.clear_directory();
+        self.updates.job.cancel();
+        self.auth.sign_out(&self.app);
+        if self.steam.busy() {
+            let result = self.steam.finish().await;
+            self.steam_done(result);
+        }
+        if self.auth.job.busy() {
+            let result = self.auth.job.finish().await;
+            self.auth.complete(&self.app, result);
+        }
+        let idle = platform::processes(&mut self.system).0.is_none();
+        match exit {
+            Exit::Update => {
+                if !idle {
+                    self.note("Close VRChat to finish the update.", true);
+                } else if let Err(e) = self.updates.install(true) {
+                    self.note(e, true);
+                }
+            }
+            Exit::Quit => {
+                if self.cfg.auto_updates
+                    && self.updates.staged()
+                    && idle
+                    && let Err(e) = self.updates.install(false)
+                {
+                    self.log("WARN", e);
+                }
+                self.app.exit(0);
+            }
+        }
+    }
+
+    pub fn on_request(&mut self, req: Request) {
+        if req.reply.as_ref().is_some_and(|r| r.is_closed()) {
+            return;
+        }
+        let result = self.act(req.action);
+        if let Some(reply) = req.reply {
+            let _ = reply.send(result.map(|()| self.view()).map_err(String::from));
+        } else if let Err(e) = result {
+            self.note(e, true);
+            if self.app.get_webview_window("main").is_some() {
+                platform::show(&self.app, true);
+            }
+        }
+    }
+}
