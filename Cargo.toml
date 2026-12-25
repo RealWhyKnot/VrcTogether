@@ -31,7 +31,7 @@ windows-registry = "0.6"
 windows-sys = { version = "0.61", features = ["Win32_System_Pipes", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 
 [dev-dependencies]
-minisign = "0.10"
+minisign = "0.11"
 
 [lints.rust]
 unknown_lints = "deny"
