@@ -1,7 +1,7 @@
 use super::{Controller, travel::InviteOutcome, update::UpdateView};
 use serde::Serialize;
 use vrctogether::{
-    api::{Approval, Contact},
+    api::{Approval, Contact, TwoFactorMethod},
     config::Settings,
     links::UserId,
 };
@@ -66,6 +66,7 @@ pub struct View {
     pub auth_busy: bool,
     pub signing_out: bool,
     pub approval: Option<Approval>,
+    pub two_factor: Option<Vec<TwoFactorMethod>>,
     pub directory: Vec<Contact>,
     pub directory_busy: bool,
     pub directory_loaded: bool,
@@ -218,6 +219,7 @@ impl Controller {
             auth_busy: self.auth.job.busy(),
             signing_out: self.auth.signing_out,
             approval: self.auth.approval.clone(),
+            two_factor: self.auth.two_factor(),
             directory: self.directory.clone(),
             directory_busy: self.directory_job.busy(),
             directory_loaded: self.directory_loaded,

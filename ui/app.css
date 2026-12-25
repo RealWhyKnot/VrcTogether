@@ -130,7 +130,8 @@ dialog::backdrop { background: var(--canvas); }
 dialog h2 { font-size: 1.125rem; min-height: 2rem; display: flex; align-items: center; }
 dialog p { margin-top: 12px; font-size: var(--body); }
 dialog .switch, .field { margin-top: var(--space); }
-#editor .error, #picker .error { margin-top: 12px; }
+#editor .error, #picker .error, #login .error { margin-top: 12px; }
+#login .error:empty { display: none; }
 .field { display: grid; gap: 8px; font-weight: 550; }
 .field input, #friendSearch { width: 100%; min-width: 0; background: var(--canvas); font-weight: 400; }
 #friendSearch { margin-top: 12px; }
@@ -160,8 +161,8 @@ dialog .switch, .field { margin-top: var(--space); }
   justify-content: flex-start;
 }
 .manual .actions { margin-top: 12px; }
-#approval { text-align: center; margin-top: 8px; }
-#qr { display: block; margin-inline: auto; max-width: 100%; height: auto; }
+#approval { text-align: center; margin-top: 12px; }
+#qr { display: block; margin-inline: auto; width: 168px; max-width: 100%; height: auto; image-rendering: pixelated; }
 .summary {
   font-size: var(--title);
   margin-block: var(--space);
@@ -189,7 +190,7 @@ dialog .switch, .field { margin-top: var(--space); }
   .roster, .empty { margin-block: 4px; }
   .feature { margin-block-end: 4px; }
   .roster { max-height: 8.5rem; }
-  #qr { width: min(176px, 100%); image-rendering: pixelated; }
+  #qr { width: min(140px, 100%); image-rendering: pixelated; }
 }
 @media (max-width: 25rem) {
   :root { --space: 12px; }

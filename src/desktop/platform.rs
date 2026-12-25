@@ -1,15 +1,19 @@
 use std::{
-    ffi::OsStr,
+    ffi::{OsStr, OsString},
     io,
-    os::windows::io::AsRawHandle,
+    os::windows::{ffi::OsStrExt, io::AsRawHandle},
     time::{Duration, SystemTime},
 };
 use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System};
 use tauri::{AppHandle, Manager};
 use tokio::net::windows::named_pipe::NamedPipeClient;
+use url::Url;
 use windows_sys::Win32::{
     System::Pipes::GetNamedPipeServerProcessId,
-    UI::WindowsAndMessaging::{SW_SHOWNOACTIVATE, ShowWindowAsync},
+    UI::{
+        Shell::ShellExecuteW,
+        WindowsAndMessaging::{SW_SHOWNOACTIVATE, SW_SHOWNORMAL, ShowWindowAsync},
+    },
 };
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -84,4 +88,41 @@ pub fn show(app: &AppHandle, focus: bool) {
             ShowWindowAsync(handle.0, SW_SHOWNOACTIVATE);
         }
     }
+}
+
+pub fn open_external(url: &Url) -> io::Result<()> {
+    if url.scheme() != "https"
+        || url.host_str() != Some("vrchat.com")
+        || url.path() != "/home/device"
+        || url.port().is_some()
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.fragment().is_some()
+        || url.as_str().contains('\0')
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "Unsupported sign-in address.",
+        ));
+    }
+    let verb: Vec<u16> = OsStr::new("open").encode_wide().chain([0]).collect();
+    let target: Vec<u16> = OsString::from(url.as_str())
+        .encode_wide()
+        .chain([0])
+        .collect();
+    // SAFETY: `verb` and `target` are NUL-terminated UTF-16 strings kept alive for the call.
+    let result = unsafe {
+        ShellExecuteW(
+            std::ptr::null_mut(),
+            verb.as_ptr(),
+            target.as_ptr(),
+            std::ptr::null(),
+            std::ptr::null(),
+            SW_SHOWNORMAL,
+        )
+    };
+    if result.addr() <= 32 {
+        return Err(io::Error::other("Could not open browser."));
+    }
+    Ok(())
 }

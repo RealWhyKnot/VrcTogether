@@ -203,21 +203,43 @@
 
   <dialog id="login" aria-labelledby="loginTitle">
     <div class="line"><img src="mark.svg" alt="" width="36" height="36"><h2 id="loginTitle">Sign in to VRChat</h2></div>
-    <div id="consent">
-      <p>Approve VRC Together to load friends and send invites.</p>
-      <div class="summary line"><span class="symbol"><svg aria-hidden="true"><use href="#glyph-user"></use></svg></span><span>vrchat.com<small>Signed in until you quit the app</small></span></div>
-    </div>
+    <form id="loginForm" novalidate>
+      <p>Stays in memory until you sign out or quit.</p>
+      <label class="field">Username or email<input id="loginUser" type="text" autocomplete="username" maxlength="256"></label>
+      <label class="field">Password<input id="loginPass" type="password" autocomplete="current-password" maxlength="256"></label>
+      <div class="line actions">
+        <button type="button" id="useQr">QR code</button>
+        <button type="button" class="end" data-close>Cancel</button>
+        <button type="submit" id="loginSubmit" class="primary">Sign in</button>
+      </div>
+    </form>
+    <form id="twoFactorForm" novalidate hidden>
+      <p id="twoFactorHint">Enter the 6-digit code from your authenticator app.</p>
+      <label class="field"><span id="twoFactorLabel">Authenticator code</span><input id="twoFactorCode" type="text" autocomplete="one-time-code" inputmode="numeric" maxlength="16" placeholder="000000"></label>
+      <div class="extras line">
+        <button type="button" id="switchTwoFactor" class="text manual-toggle" hidden>Use recovery code</button>
+      </div>
+      <div class="line actions">
+        <button type="button" id="twoFactorBack">Back</button>
+        <button type="button" class="end" data-close>Cancel</button>
+        <button type="submit" id="verifySubmit" class="primary">Verify</button>
+      </div>
+    </form>
     <div id="approval" hidden>
-      <canvas id="qr" width="210" height="210" aria-label="Scan with your phone to sign in"></canvas>
-      <p>Scan or approve this code on VRChat.</p>
-      <strong id="code"></strong>
+      <p id="qrStatus" class="detail">Connecting to VRChat…</p>
+      <div id="qrBox" hidden>
+        <canvas id="qr" width="184" height="184" aria-label="Scan with a device signed in to VRChat"></canvas>
+        <p>Scan with a device signed in to VRChat.</p>
+        <strong id="code"></strong>
+      </div>
+      <div class="line actions">
+        <button type="button" id="usePassword">Password</button>
+        <button type="button" id="openBrowser" class="end" hidden>Open browser</button>
+        <button type="button" id="qrCancel" data-close>Cancel</button>
+      </div>
     </div>
     <p id="loginNotice" class="error" role="status"></p>
     <p id="loginError" class="error" role="alert"></p>
-    <div class="line actions">
-      <button type="button" class="end" data-close>Cancel</button>
-      <button type="button" id="continue" class="primary">Continue to VRChat</button>
-    </div>
   </dialog>
 </body>
 </html>

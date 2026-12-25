@@ -165,6 +165,8 @@ impl Controller {
                 self.log("INFO", "VRChat started. Automatic invites are off.");
             } else {
                 if !self.auth.job.busy()
+                    && self.auth.two_factor().is_none()
+                    && self.auth.approval.is_none()
                     && let Some(window) = self.app.get_webview_window("main")
                 {
                     let _ = window.hide();
@@ -221,7 +223,7 @@ impl Controller {
                 req = rx.recv() => match req { Some(req) => self.on_request(req), None => return },
                 r = self.auth.job.finish() => {
                     let prev_id = self.local_account_id().cloned();
-                    self.auth.complete(&self.app, r);
+                    self.auth.complete(r);
                     let next_id = self.local_account_id().cloned();
                     if prev_id != next_id {
                         self.clear_directory();
@@ -254,7 +256,6 @@ fn navigation_guard() -> tauri::plugin::TauriPlugin<tauri::Wry> {
     tauri::plugin::Builder::new("navigation-guard")
         .on_navigation(|webview, url| match webview.label() {
             "main" => account::allowed_main_url(url),
-            "signin" => account::allowed_signin_url(url),
             _ => false,
         })
         .build()

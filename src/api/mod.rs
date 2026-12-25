@@ -1,3 +1,7 @@
+mod auth;
+
+pub use auth::{Approval, Device, LoginOutcome, TwoFactorMethod};
+
 use crate::{
     config::{is_unsafe_text_char, sanitize_text},
     links::UserId,
@@ -12,17 +16,22 @@ use reqwest::{
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::{collections::BTreeSet, sync::Arc, time::Duration};
-use tokio::time::{Instant, sleep, timeout_at};
+use tokio::time::sleep;
 use url::Url;
 
 pub const ORIGIN: &str = "https://api.vrchat.cloud/api/1/";
 const RESPONSE_LIMIT: usize = 2 * 1024 * 1024;
+const FRIENDS_PAGE_SIZE: usize = 100;
+const MAX_CONTACTS: usize = 500;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Failure {
     Network,
     Timeout,
     RateLimited(u64),
+    Credentials,
+    VerifyEmail,
+    InvalidCode,
     Expired,
     Declined,
     Forbidden,
@@ -38,6 +47,9 @@ impl Failure {
             Self::RateLimited(seconds) => {
                 format!("VRChat is busy. Try again in {seconds} seconds.")
             }
+            Self::Credentials => "Invalid username, email, or password.".into(),
+            Self::VerifyEmail => "Check your email to confirm this sign-in, then try again.".into(),
+            Self::InvalidCode => "That verification code didn’t work. Try again.".into(),
             Self::Expired => "Your session expired. Sign in again.".into(),
             Self::Declined => "Sign-in was declined or expired. Try again.".into(),
             Self::Forbidden => {
@@ -54,72 +66,6 @@ impl Failure {
 pub struct Account {
     pub id: UserId,
     pub display_name: String,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Device {
-    device_code: String,
-    user_code: String,
-    verification_url_complete: String,
-    expires_in: u64,
-    #[serde(default)]
-    interval: u64,
-}
-
-#[derive(Serialize, Clone, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
-pub struct Approval {
-    pub user_code: String,
-    pub pixels: Vec<bool>,
-}
-
-impl Device {
-    pub fn url(&self) -> Result<Url, Failure> {
-        let url = Url::parse(&self.verification_url_complete).map_err(|_| Failure::Invalid)?;
-        if url.scheme() != "https"
-            || url.host_str() != Some("vrchat.com")
-            || url.path() != "/home/device"
-            || !url.username().is_empty()
-            || url.password().is_some()
-            || url.port().is_some()
-            || url.fragment().is_some()
-            || !(4..=32).contains(&self.user_code.len())
-            || !self
-                .user_code
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b == b'-')
-            || self.device_code.is_empty()
-            || self.device_code.len() > 512
-            || self.device_code.bytes().any(|b| b.is_ascii_control())
-            || !(1..=3600).contains(&self.expires_in)
-            || self.interval > self.expires_in
-        {
-            return Err(Failure::Invalid);
-        }
-        let mut codes = url.query_pairs().filter(|(k, _)| k == "code");
-        if codes.next().is_none_or(|(_, v)| v != self.user_code) || codes.next().is_some() {
-            return Err(Failure::Invalid);
-        }
-        let mut url = Url::parse("https://vrchat.com/home/device").map_err(|_| Failure::Invalid)?;
-        url.query_pairs_mut()
-            .append_pair("code", &self.user_code)
-            .append_pair("source", "app");
-        Ok(url)
-    }
-
-    pub fn approval(&self) -> Result<Approval, Failure> {
-        let qr = qrcode::QrCode::new(self.url()?.as_str()).map_err(|_| Failure::Invalid)?;
-        let pixels = qr
-            .to_colors()
-            .into_iter()
-            .map(|color| color == qrcode::Color::Dark)
-            .collect();
-        Ok(Approval {
-            user_code: self.user_code.clone(),
-            pixels,
-        })
-    }
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -145,12 +91,9 @@ pub struct Contact {
     pub presence: Presence,
 }
 
-const FRIENDS_PAGE_SIZE: usize = 100;
-const MAX_CONTACTS: usize = 500;
-
 #[derive(Clone)]
 pub struct Api {
-    client: Client,
+    pub(super) client: Client,
     origin: Url,
     jar: Arc<Jar>,
 }
@@ -174,7 +117,7 @@ impl Api {
             .https_only(!loopback)
             .min_tls_version(reqwest::tls::Version::TLS_1_2)
             .user_agent(agent)
-            .cookie_provider(jar.clone())
+            .cookie_provider(Arc::clone(&jar))
             .redirect(Policy::none())
             .timeout(Duration::from_secs(15))
             .connect_timeout(Duration::from_secs(7))
@@ -200,11 +143,11 @@ impl Api {
             .is_some_and(|value| !value.is_empty() && value.len() <= 2048)
     }
 
-    fn endpoint(&self, path: &str) -> String {
+    pub(super) fn endpoint(&self, path: &str) -> String {
         format!("{}{path}", self.origin)
     }
 
-    async fn send(&self, req: RequestBuilder) -> Result<Response, Failure> {
+    pub(super) async fn send(&self, req: RequestBuilder) -> Result<Response, Failure> {
         let reply = req.send().await.map_err(|e| {
             if e.is_timeout() {
                 Failure::Timeout
@@ -225,7 +168,7 @@ impl Api {
         Ok(reply)
     }
 
-    fn success(reply: &Response) -> Result<(), Failure> {
+    pub(super) fn success(reply: &Response) -> Result<(), Failure> {
         match reply.status().as_u16() {
             200..300 => Ok(()),
             401 => Err(Failure::Expired),
@@ -234,19 +177,14 @@ impl Api {
         }
     }
 
-    async fn json<Body: DeserializeOwned>(reply: Response) -> Result<Body, Failure> {
+    pub(super) async fn json<Body: DeserializeOwned>(reply: Response) -> Result<Body, Failure> {
         let data = bounded(reply, RESPONSE_LIMIT)
             .await
             .map_err(|_| Failure::Invalid)?;
         serde_json::from_slice(&data).map_err(|_| Failure::Invalid)
     }
 
-    pub async fn account(&self) -> Result<Account, Failure> {
-        let res = self
-            .send(self.client.get(self.endpoint("auth/user")))
-            .await?;
-        Self::success(&res)?;
-        let mut user: Account = Self::json(res).await?;
+    pub(super) fn clean_account(mut user: Account) -> Result<Account, Failure> {
         let cleaned: String = user
             .display_name
             .trim()
@@ -260,74 +198,13 @@ impl Api {
         Ok(user)
     }
 
-    pub async fn start(&self) -> Result<Device, Failure> {
-        let cfg = self.send(self.client.get(self.endpoint("config"))).await?;
-        Self::success(&cfg)?;
+    pub async fn account(&self) -> Result<Account, Failure> {
         let res = self
-            .send(self.client.post(self.endpoint("auth/device/code")))
+            .send(self.client.get(self.endpoint("auth/user")))
             .await?;
         Self::success(&res)?;
-        let device: Device = Self::json(res).await?;
-        device.url()?;
-        Ok(device)
-    }
-
-    pub async fn wait(&self, device: Device) -> Result<Account, Failure> {
-        #[derive(Deserialize)]
-        struct Status {
-            status: Option<String>,
-            user: Option<serde_json::Value>,
-            error: Option<serde_json::Value>,
-        }
-        let _ = device.url()?;
-        let mut interval = if device.interval == 0 {
-            5
-        } else {
-            device.interval
-        };
-        let deadline = Instant::now() + Duration::from_secs(device.expires_in);
-        timeout_at(deadline, async {
-            loop {
-                sleep(Duration::from_secs(interval)).await;
-                if Instant::now() >= deadline {
-                    return Err(Failure::Declined);
-                }
-                let request = self
-                    .client
-                    .post(self.endpoint("auth/device/status"))
-                    .json(&serde_json::json!({"deviceCode":device.device_code}));
-                let reply = self.send(request).await?;
-                if !(reply.status().is_success() || reply.status() == StatusCode::BAD_REQUEST) {
-                    Self::success(&reply)?;
-                }
-                let ok = reply.status().is_success();
-                let status: Status = Self::json(reply).await?;
-                if ok && status.user.as_ref().is_some_and(|v| v.is_object()) && self.has_session() {
-                    return self.account().await;
-                }
-                let detail = status
-                    .error
-                    .as_ref()
-                    .and_then(|v| v.as_str().or_else(|| v.get("message")?.as_str()))
-                    .or(status.status.as_deref())
-                    .unwrap_or_default();
-                if detail.contains("slow_down") {
-                    interval = interval.saturating_add(5);
-                } else if detail != "pending" && !detail.contains("authorization_pending") {
-                    return Err(Failure::Declined);
-                }
-            }
-        })
-        .await
-        .map_err(|_| Failure::Declined)?
-    }
-
-    pub async fn logout(&self) -> Result<(), Failure> {
-        let reply = self.send(self.client.put(self.endpoint("logout"))).await?;
-        if reply.status() == StatusCode::UNAUTHORIZED {
-            return Ok(());
-        }
-        Self::success(&reply)
+        let user: Account = Self::json(res).await?;
+        Self::clean_account(user)
     }
 
     async fn presence(&self, id: &UserId, room: &Room) -> Result<Option<Invite>, Failure> {

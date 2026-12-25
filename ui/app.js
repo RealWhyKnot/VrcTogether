@@ -12,6 +12,9 @@ let confirmToken = 0;
 let returnToEditor = false;
 let copyTimer;
 let loginStarted = false;
+let qrMode = false;
+let twoFactorChoice = null;
+let lastLoginMode = "password";
 let lastCode = "";
 
 function text(id, message) {
@@ -98,17 +101,70 @@ function render(next) {
   if (byId("picker").open) renderPicker(next);
 }
 
+function activeTwoFactorMethod(methods) {
+  if (!Array.isArray(methods) || methods.length === 0) return null;
+  if (twoFactorChoice && methods.includes(twoFactorChoice)) return twoFactorChoice;
+  return methods[0];
+}
+
 function renderLogin(next) {
   if (next.account) {
     loginStarted = false;
+    qrMode = false;
+    twoFactorChoice = null;
+    byId("loginPass").value = "";
+    byId("twoFactorCode").value = "";
     byId("login").close();
     return;
   }
+  const methods = Array.isArray(next.twoFactor) && next.twoFactor.length > 0 ? next.twoFactor : null;
   const data = next.approval;
-  visible("consent", !data);
-  visible("approval", !!data);
-  control("continue", data ? "Reopen sign-in" : next.authBusy ? "Connecting…" : "Continue to VRChat", next.authBusy && !data);
+  if (qrMode && !next.authBusy && !data && next.accountError) {
+    qrMode = false;
+    loginStarted = false;
+  }
+  const mode = methods ? "twoFactor" : (qrMode || !!data) ? "qr" : "password";
+  visible("loginForm", mode === "password");
+  visible("twoFactorForm", mode === "twoFactor");
+  visible("approval", mode === "qr");
+
+  if (mode === "password") {
+    control("loginSubmit", next.authBusy ? "Signing in…" : "Sign in", next.authBusy);
+    byId("useQr").disabled = next.authBusy;
+  } else if (mode === "twoFactor") {
+    const method = activeTwoFactorMethod(methods);
+    twoFactorChoice = method;
+    const isOtp = method === "otp";
+    const isEmail = method === "emailOtp";
+    text("twoFactorHint", isEmail
+      ? "Enter the 6-digit code sent to your email."
+      : isOtp
+        ? "Enter one of your 8-character recovery codes."
+        : "Enter the 6-digit code from your authenticator app.");
+    text("twoFactorLabel", isEmail ? "Email code" : isOtp ? "Recovery code" : "Authenticator code");
+    const input = byId("twoFactorCode");
+    input.placeholder = isOtp ? "XXXX-XXXX" : "000000";
+    input.inputMode = isOtp ? "text" : "numeric";
+    const canSwitch = methods.includes("totp") && methods.includes("otp");
+    visible("switchTwoFactor", canSwitch);
+    if (canSwitch) text("switchTwoFactor", isOtp ? "Use authenticator" : "Use recovery code");
+    control("verifySubmit", next.authBusy ? "Verifying…" : "Verify", next.authBusy);
+    byId("twoFactorBack").disabled = next.authBusy;
+  } else {
+    const waiting = !data && next.authBusy;
+    visible("qrStatus", waiting);
+    visible("qrBox", !!data);
+    visible("openBrowser", !!data);
+    byId("qrCancel").classList.toggle("end", !data);
+    byId("usePassword").disabled = next.authBusy && !data;
+  }
+
   text("loginNotice", next.accountError);
+  if (mode !== lastLoginMode) {
+    lastLoginMode = mode;
+    if (mode === "twoFactor") byId("twoFactorCode").focus();
+    else if (mode === "password" && byId("login").open) byId("loginUser").focus();
+  }
   if (!data || lastCode === data.userCode) return;
   lastCode = data.userCode;
   text("code", data.userCode);
@@ -161,9 +217,21 @@ function settings(open) {
 
 function login() {
   loginStarted = false;
+  qrMode = false;
+  twoFactorChoice = null;
+  lastLoginMode = "password";
+  lastCode = "";
+  byId("loginPass").value = "";
+  byId("twoFactorCode").value = "";
+  byId("loginUser").removeAttribute("aria-invalid");
+  byId("loginPass").removeAttribute("aria-invalid");
+  byId("twoFactorCode").removeAttribute("aria-invalid");
   text("loginError", "");
+  text("loginNotice", "");
   renderLogin(state);
   byId("login").showModal();
+  if (lastLoginMode === "twoFactor") byId("twoFactorCode").focus();
+  else if (lastLoginMode === "password") byId("loginUser").focus();
 }
 
 function setManualOpen(open) {
@@ -401,18 +469,97 @@ click("sign", () => state.account
   ? confirmAction("Sign out?", "Automatic and manual invites will stop until you sign in again.", "Sign out", { kind: "signOut" })
   : login());
 
-click("continue", async () => {
-  if (state.approval) return act({ kind: "openSignIn" }, "continue", "loginError");
+byId("loginForm").addEventListener("submit", async event => {
+  event.preventDefault();
+  const userInput = byId("loginUser");
+  const passInput = byId("loginPass");
+  const username = userInput.value.trim();
+  const password = passInput.value;
+  userInput.setAttribute("aria-invalid", username ? "false" : "true");
+  passInput.setAttribute("aria-invalid", password ? "false" : "true");
+  if (!username || !password) {
+    text("loginError", "Enter your VRChat username or email and password.");
+    (!username ? userInput : passInput).focus();
+    return;
+  }
   loginStarted = true;
-  if (!await act({ kind: "signIn" }, "continue", "loginError")) loginStarted = false;
+  passInput.value = "";
+  const ok = await act({ kind: "signIn", username, password }, "loginSubmit", "loginError");
+  if (!ok) loginStarted = false;
 });
+
+byId("twoFactorForm").addEventListener("submit", async event => {
+  event.preventDefault();
+  const input = byId("twoFactorCode");
+  const code = input.value.trim();
+  input.setAttribute("aria-invalid", code ? "false" : "true");
+  if (!code) {
+    text("loginError", "Enter the verification code.");
+    input.focus();
+    return;
+  }
+  const method = activeTwoFactorMethod(state?.twoFactor);
+  if (!method) {
+    text("loginError", "Start sign-in again.");
+    return;
+  }
+  input.value = "";
+  await act({ kind: "verifyTwoFactor", method, code }, "verifySubmit", "loginError");
+});
+
+click("switchTwoFactor", () => {
+  const methods = state?.twoFactor;
+  if (!Array.isArray(methods)) return;
+  twoFactorChoice = twoFactorChoice === "otp" ? "totp" : "otp";
+  const input = byId("twoFactorCode");
+  input.value = "";
+  input.removeAttribute("aria-invalid");
+  text("loginError", "");
+  renderLogin(state);
+  input.focus();
+});
+
+click("useQr", async () => {
+  byId("loginPass").value = "";
+  qrMode = true;
+  loginStarted = true;
+  lastCode = "";
+  text("loginError", "");
+  renderLogin(state);
+  const ok = await act({ kind: "signInQr" }, "useQr", "loginError");
+  if (!ok) {
+    qrMode = false;
+    loginStarted = false;
+    if (state) renderLogin(state);
+  }
+});
+
+async function resetToPassword() {
+  qrMode = false;
+  loginStarted = false;
+  twoFactorChoice = null;
+  lastCode = "";
+  byId("twoFactorCode").value = "";
+  text("loginError", "");
+  await act({ kind: "cancelSignIn" }, "loginBack", "loginError");
+  if (state) renderLogin(state);
+  byId("loginUser").focus();
+}
+
+click("usePassword", resetToPassword);
+click("twoFactorBack", resetToPassword);
+click("openBrowser", () => act({ kind: "openSignIn" }, "openBrowser", "loginError"));
 
 byId("login").addEventListener("close", () => {
   if (byId("login").open) return;
-  const cancel = loginStarted || state?.approval || state?.authBusy;
+  const cancel = loginStarted || qrMode || state?.approval || state?.twoFactor || state?.authBusy;
   loginStarted = false;
+  qrMode = false;
+  twoFactorChoice = null;
   lastCode = "";
-  if (cancel && state && !state.account) act({ kind: "cancelSignIn" }, "continue");
+  byId("loginPass").value = "";
+  byId("twoFactorCode").value = "";
+  if (cancel && state && !state.account) act({ kind: "cancelSignIn" }, "loginSubmit");
 });
 
 for (const button of document.querySelectorAll("[data-close]")) {

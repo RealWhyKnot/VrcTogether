@@ -5,6 +5,7 @@ use tauri::{Manager, State, WebviewWindow};
 use tauri_plugin_autostart::ManagerExt;
 use tokio::sync::{mpsc, oneshot};
 use vrctogether::{
+    api::TwoFactorMethod,
     config::Settings,
     links::{Launch, UserId},
 };
@@ -63,7 +64,15 @@ pub enum Command {
     },
     CancelInvite,
     OpenHome,
-    SignIn,
+    SignIn {
+        username: String,
+        password: String,
+    },
+    VerifyTwoFactor {
+        method: TwoFactorMethod,
+        code: String,
+    },
+    SignInQr,
     OpenSignIn,
     CancelSignIn,
     SignOut,
@@ -145,11 +154,17 @@ impl Controller {
                 let link = self.home_link()?;
                 return self.open(link, super::travel::Reason::Manual);
             }
-            Command::SignIn => return self.auth.start(),
-            Command::OpenSignIn => return self.auth.page(&self.app),
+            Command::SignIn { username, password } => {
+                return self.auth.start_password(username, password);
+            }
+            Command::VerifyTwoFactor { method, code } => {
+                return self.auth.verify_two_factor(method, code);
+            }
+            Command::SignInQr => return self.auth.start_qr(),
+            Command::OpenSignIn => return self.auth.open_browser(),
             Command::CancelSignIn => {
                 if !self.auth.signing_out {
-                    self.auth.cancel(&self.app);
+                    self.auth.cancel();
                 }
                 return Ok(());
             }
@@ -160,7 +175,7 @@ impl Controller {
                 self.invite_states.clear();
                 self.clear_directory();
                 self.feedback = None;
-                self.auth.sign_out(&self.app);
+                self.auth.sign_out();
                 return Ok(());
             }
             Command::CheckUpdate => return self.updates.check(&self.app),
@@ -263,14 +278,14 @@ impl Controller {
         self.cancel_travel();
         self.clear_directory();
         self.updates.job.cancel();
-        self.auth.sign_out(&self.app);
+        self.auth.sign_out();
         if self.steam.busy() {
             let result = self.steam.finish().await;
             self.steam_done(result);
         }
         if self.auth.job.busy() {
             let result = self.auth.job.finish().await;
-            self.auth.complete(&self.app, result);
+            self.auth.complete(result);
         }
         let idle = platform::processes(&mut self.system).0.is_none();
         match exit {

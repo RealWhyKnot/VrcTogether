@@ -11,6 +11,7 @@ publish = false
 tauri-build = { version = "2.8", features = [] }
 
 [dependencies]
+base64 = "0.22"
 futures-util = "0.3"
 qrcode = { version = "0.15", default-features = false }
 reqwest = { version = "0.13", default-features = false, features = ["rustls", "cookies", "json", "stream", "system-proxy"] }
@@ -27,10 +28,9 @@ tokio = { version = "1", features = ["fs", "io-util", "macros", "net", "process"
 url = "2"
 uuid = { version = "1", features = ["v4"] }
 windows-registry = "0.6"
-windows-sys = { version = "0.61", features = ["Win32_System_Pipes", "Win32_UI_WindowsAndMessaging"] }
+windows-sys = { version = "0.61", features = ["Win32_System_Pipes", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 
 [dev-dependencies]
-base64 = "0.22"
 minisign = "0.10"
 
 [lints.rust]

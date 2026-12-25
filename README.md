@@ -14,7 +14,7 @@
 
 VRC Together is a 64-bit Windows tray app for playing VRChat with a friend or a full party. Save a shared home instance, keep up to 24 friends on your party board, open incoming invites from active party members as they arrive, or invite your whole party along when you switch worlds.
 
-Shared home redirects and incoming invites run locally from VRChat's output log without signing in. Loading your VRChat friends list and sending invites use VRChat's own device sign-in page in a private window. VRCX is optional.
+Shared home redirects and incoming invites run locally from VRChat's output log without signing in. Loading your VRChat friends list and sending invites sign in directly to VRChat with your account and two-factor code or a QR code. VRCX is optional.
 
 <p align="center">
   <picture>
@@ -51,7 +51,7 @@ The first time you save a home, **Redirect Go Home** turns on. You can pause it 
 
 ## Send party invites
 
-Select **Sign in** and approve the device code on `vrchat.com` in the private window, or scan the QR code with your phone. Check that the codes match before approving.
+Select **Sign in** and enter your VRChat username or email and password, plus your authenticator or email code if your account uses two-factor authentication. You can also select **QR code** to scan with a device already signed in to VRChat, or select **Open browser** to approve the code in your regular browser.
 
 Click **Invite party** (or **Invite now** when one friend is checked) to invite everyone active on your board. People already in your room get skipped, and invites go out one at a time with a short delay between them so VRChat doesn't rate-limit your account. Each row shows live status (`Inviting…`, `Queued`, `Invited`, `Here`, `Offline`, or `Failed`). You can cancel mid-wave or send a single invite directly from someone's row.
 
@@ -74,7 +74,7 @@ Check the [setup guide](docs/setup.md) for link formats, Steam backup recovery, 
 
 There is no backend server and no telemetry. Everything runs locally on your PC.
 
-VRChat sign-in opens in an incognito WebView limited to `vrchat.com` and its OAuth providers over HTTPS, with downloads and popups turned off. The main window only loads `tauri.localhost`. Your VRChat auth cookie stays inside `reqwest`'s in-memory cookie jar over TLS 1.2+ with redirects disabled and never touches disk.
+Sign-in talks directly to VRChat's API over TLS 1.2+ with redirects turned off, using your username and password with two-factor verification or a QR device code. Selecting **Open browser** on a QR code opens `https://vrchat.com/home/device` in your default browser rather than an embedded login WebView. The main window only loads `tauri.localhost`. Your VRChat auth and two-factor cookies stay inside `reqwest`'s in-memory cookie jar and never touch disk.
 
 Launch links go over `\\.\pipe\VRChatURLLaunchPipe` with anonymous pipe security QoS, and only after checking that the pipe server PID matches the running `VRChat.exe` process. Log parsing requires full VRChat timestamps and strict IDs so untimestamped lines and control characters are ignored. Signed release builds also check the update manifest against this repository, verify the minisign signature and signed version, and check the installer PE header before running it.
 

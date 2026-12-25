@@ -26,11 +26,13 @@ Select **Add friends** (or the `+` button once you have a roster) to open the pa
 
 ## Sign in to send invites
 
-<img src="assets/sign-in.png" width="464" alt="Sign-in prompt showing the vrchat.com destination">
+<img src="assets/sign-in.png" width="464" alt="Sign in to VRChat dialog with username, password, and QR code options">
 
-Choose **Continue to VRChat**. The app opens a private window with VRChat’s device page. If your usual sign-in method needs another browser, scan the QR code with your phone. Treat both the QR code and the text code as private. Cancel if you didn’t start the request.
+Select **Sign in** and enter your VRChat username or email and password. If VRChat asks for two-factor verification, enter the 6-digit authenticator or email code (or switch to a recovery code when offered).
 
-If the code expires, start again. If VRChat asks you to wait, let the timer run out before retrying. You can keep using your home and incoming invites in the meantime.
+You can also choose **QR code** to scan with a device already signed in to VRChat, or select **Open browser** to approve the code in your regular browser. Treat both the QR code and the text code as private. Cancel if you didn’t start the request.
+
+If a code expires, start again. If VRChat asks you to wait, let the timer run out before retrying. You can keep using your home and incoming invites in the meantime.
 
 ## Move from the earlier helpers
 
