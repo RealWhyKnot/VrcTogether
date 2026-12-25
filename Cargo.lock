@@ -4521,7 +4521,7 @@ dependencies = [
  "tokio",
  "url",
  "uuid",
- "windows-registry 0.6.1",
+ "windows-registry 0.101.0",
  "windows-sys 0.61.2",
 ]
 

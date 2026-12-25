@@ -27,7 +27,7 @@ tempfile = "3"
 tokio = { version = "1", features = ["fs", "io-util", "macros", "net", "process", "sync", "time"] }
 url = "2"
 uuid = { version = "1", features = ["v4"] }
-windows-registry = "0.6"
+windows-registry = "0.101"
 windows-sys = { version = "0.61", features = ["Win32_System_Pipes", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 
 [dev-dependencies]
