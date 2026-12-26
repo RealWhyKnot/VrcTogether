@@ -1,12 +1,11 @@
 "use strict";
 
-const switches = ["autoInvite", "openInvites", "redirectHome", "showOnLaunch", "startWithWindows", "autoUpdates"];
+const switches = ["partyEnabled", "homeEnabled", "avatarsEnabled", "autoInvite", "openInvites", "redirectHome", "showOnLaunch", "startWithWindows", "autoUpdates"];
 const busy = new Set();
 let state;
 let editing;
 let editingFriendId = null;
 let confirmation;
-let copyTimer;
 let suggestedName = "";
 let pastedLink = "";
 let dialogSession = 0;
@@ -32,6 +31,34 @@ function invalid(input, messageId, message) {
   input.focus();
 }
 
+function renderFeatures(next) {
+  const { partyEnabled, homeEnabled, avatarsEnabled } = next.settings;
+  visible("party", partyEnabled);
+  visible("home", homeEnabled);
+  visible("steamOptions", homeEnabled);
+  text("stopHint", next.controlsActive ? "Turning this off ends the current session" : "Share toggles and switch avatars");
+  text("homeHintFeature", next.settings.pendingSteamUser ? "Turning this off cancels the Steam change" : "Save an instance and redirect Go Home");
+  visible("avatars", avatarsEnabled);
+  const onlyAvatars = !partyEnabled && !homeEnabled;
+  visible("featureStart", onlyAvatars);
+  visible("chooseFeatures", !avatarsEnabled);
+  const avatars = byId("avatars");
+  const target = byId(onlyAvatars ? "chooseFeatures" : "settings");
+  if (avatars.nextElementSibling !== target) target.before(avatars);
+  avatars.classList.toggle("primary", onlyAvatars);
+  avatars.classList.toggle("quiet", !onlyAvatars);
+  avatars.querySelector("span").textContent = onlyAvatars ? "Open avatar controls" : "Avatars";
+  if (onlyAvatars) {
+    byId("featureStart").querySelector("use").setAttribute("href", avatarsEnabled ? "#glyph-avatar" : "#glyph-settings");
+    text("featureTitle", avatarsEnabled ? "Share with a friend" : "All features are off");
+    text("featureHint", avatarsEnabled ? "Share your avatar or control theirs." :
+      "Choose what you want to use.");
+  }
+  visible("copyWorld", !onlyAvatars && !!next.worldLink && !(homeEnabled && next.atHome));
+  if (!partyEnabled && byId("picker").open) byId("picker").close();
+  if (byId("editor").open && !(editing === "home" ? homeEnabled : partyEnabled)) byId("editor").close();
+}
+
 function render(next) {
   const previous = state;
   state = next;
@@ -44,6 +71,7 @@ function render(next) {
   const loginLabel = next.signingOut ? "Signing out…" : next.authBusy ? "Signing in…" : "Sign in";
   text("world", next.world || (next.running ? "Joining a world…" : "VRC Together"));
   text("presence", presenceText(next));
+  renderFeatures(next);
   renderParty(next, loginLabel);
   text("homeName", home?.name || "Shared home");
   visible("editHome", !!home);
@@ -56,12 +84,12 @@ function render(next) {
     !!home && (!next.running || next.atHome || next.opening));
   byId("openHome").title = !home ? "Set shared home" : next.atHome ? "Already at shared home"
     : next.running ? "Open shared home in VRChat" : "Start VRChat to open your home";
-  if (previous?.settings.home?.link !== home?.link) showCopied(false);
+  if (previous?.settings.home?.link !== home?.link || previous?.worldLink !== next.worldLink) restoreCopy?.();
   const values = { ...s, autoInvite: next.autoInvite, startWithWindows: next.startup };
   for (const id of switches) {
     const toggle = byId(id);
-    toggle.checked = values[id];
-    toggle.disabled = busy.has(id) || (id === "autoInvite" && !next.canAuto);
+    toggle.checked = !!values[id];
+    toggle.disabled = busy.has(id) || (id === "autoInvite" && !next.canAuto) || (id === "homeEnabled" && next.steamBusy);
   }
   notice("feedback", next.feedback);
   visible("recovery", !!next.configError);
@@ -253,6 +281,16 @@ click("avatars", async () => {
   }
 });
 click("settings", () => settings(true));
+function manageFeatures() {
+  text("featuresError", "");
+  showDialog("features");
+}
+click("manageFeatures", manageFeatures);
+click("chooseFeatures", () => {
+  settings(true);
+  byId("manageFeatures").focus();
+  manageFeatures();
+});
 click("back", () => settings(false));
 click("editHome", editHome);
 click("quit", () => act({ kind: "quit" }, "quit"));
@@ -334,29 +372,26 @@ byId("confirmation").addEventListener("close", () => {
 });
 
 for (const id of switches) {
-  byId(id).addEventListener("change", () => act({ kind: "switch", flag: id, enabled: byId(id).checked }, id));
+  const toggle = byId(id);
+  const error = toggle.closest("#features") ? "featuresError" : "error";
+  toggle.addEventListener("change", () => act({ kind: "switch", flag: id, enabled: toggle.checked }, id, error));
 }
 
-function showCopied(copied) {
-  clearTimeout(copyTimer);
-  const button = byId("copy");
-  button.querySelector("use").setAttribute("href", copied ? "#glyph-check" : "#glyph-copy");
-  text("copyLabel", copied ? "Copied" : "Copy link");
-  labelButton(button, copied ? "Home link copied" : "Copy home link");
-  if (copied) copyTimer = setTimeout(() => showCopied(false), 1500);
-}
-
-click("copy", async () => {
-  const link = state.settings.home?.link;
+function instanceLink(link) {
   if (!link) return;
-  try {
-    await navigator.clipboard.writeText(link);
-    if (state.settings.home?.link === link) showCopied(true);
-  } catch (error) {
-    if (!(error instanceof DOMException || error instanceof TypeError)) throw error;
-    notice("feedback", { text: "Couldn’t copy the home link.", error: true });
-  }
-});
+  const params = new URL(link).searchParams;
+  const [world, instance] = params.get("id").split(":");
+  const short = params.get("shortName");
+  const url = "https://vrchat.com/home/launch?worldId=" + world + "&instanceId=" + instance;
+  return short ? url + "&shortName=" + short : url;
+}
+
+function copyError() {
+  notice("feedback", { text: "Couldn’t copy the instance link.", error: true });
+}
+
+copyLink(byId("copy"), () => instanceLink(state.settings.home?.link), "Home link copied", copyError);
+copyLink(byId("copyWorld"), () => instanceLink(state.worldLink), "Instance link copied", copyError);
 
 click("repair", () => confirmAction("Restore settings?", "We’ll back up the damaged file first.", "Repair", { kind: "repair" }));
 click("sign", () => state.account

@@ -17,16 +17,41 @@ main:where(:has(.session:not([hidden]))) {
 header { gap: 12px; padding: 0 8px var(--gap); }
 header img { flex: none; }
 header .detail { margin-top: 4px; }
-#avatars { color: var(--text); gap: 6px; }
-#avatars.connected { color: var(--accent); background: var(--highlight); }
+header #avatars { color: var(--text); gap: 6px; }
+header #avatars.connected { color: var(--accent); background: var(--highlight); }
 #updateShortcut:not([hidden]) + #avatars span { display: none; }
 @media (min-width: 25.0625rem) {
   #updateShortcut[hidden] + #avatars { padding-inline: 13px; }
 }
-header:has(#updateShortcut:not([hidden])) { gap: 4px; }
+header:has(#updateShortcut:not([hidden]), #copyWorld:not([hidden])) { gap: 4px; }
+header:has(#copyWorld:not([hidden])) img { margin-inline-end: 8px; }
+#copyWorld[data-copied] { color: var(--accent); }
+#featureStart {
+  display: grid;
+  justify-items: center;
+  gap: var(--space);
+  text-align: center;
+  padding: clamp(16px, 6vh, 40px) var(--space);
+  background: var(--surface);
+  border-radius: var(--panel-radius);
+}
+#featureStart h2 { font-size: var(--heading); }
+#featureStart > svg { width: 3rem; height: 3rem; color: var(--accent); }
+#featureStart button svg { display: none; }
+#features .switch { padding-block: clamp(8px, 3vh, 16px); }
+#features .switch + .switch { border-top: 1px solid var(--rule); }
+#features .switch small { margin-top: 4px; }
+#features h2 { margin-bottom: 8px; }
+#party[hidden] ~ #home { border: none; }
+@media (max-width: 28rem) {
+  #session header:has(#copyWorld:not([hidden])) #avatars span { display: none; }
+}
 @media (max-width: 25rem) {
-  #avatars span { display: none; }
+  #session header:has(#updateShortcut:not([hidden])) img { display: none; }
+  header #avatars span { display: none; }
   #session header { gap: 4px; }
+  #session header > .line:has(#copyWorld:not([hidden])) { margin-inline-end: 8px; }
+  #session header #avatars { padding-inline: 8px; }
 }
 .grow { min-width: 0; flex: 1; }
 .end { margin-inline-start: auto; }
@@ -89,6 +114,29 @@ main > :not(.session), .session > :not(.feature), .feature > :not(.roster) { fle
   }
 }
 .session:has(.roster[hidden]):has(.home .empty[hidden]) { width: min(100%, 27rem); }
+.session:has(#party[hidden], #home[hidden]) {
+  margin-block: auto;
+  padding-block-start: 0;
+}
+main:has(.session:not([hidden]) :is(#party, #home)[hidden]) { height: 100dvh; }
+.session:has(#party[hidden]) {
+  gap: clamp(16px, 5vh, 32px);
+  header { padding-inline: var(--space); }
+  .home { background: var(--surface); border-radius: var(--panel-radius); }
+  .home .switch { padding-top: var(--gap); margin-top: var(--gap); border-top: 1px solid var(--rule); }
+}
+@media (min-height: 30rem) {
+  .session:has(#party[hidden]) {
+    gap: 9dvh;
+    .home:not(:has(.empty:not([hidden]))) .identity {
+      display: grid;
+      grid-template-columns: var(--symbol) minmax(0, 1fr) auto;
+      row-gap: var(--space);
+    }
+    .home .copy { grid-column: 1 / 3; justify-self: start; margin: 0; }
+    .home .edit { justify-self: end; }
+  }
+}
 .roster, .directory {
   list-style: none;
   padding: 0;

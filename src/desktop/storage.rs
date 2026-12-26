@@ -57,6 +57,20 @@ impl Controller {
     fn configure(&mut self, next: Settings) {
         self.config_error = None;
         let friends_changed = self.cfg.friends != next.friends;
+        if self.cfg.party_enabled && !next.party_enabled {
+            self.session.auto_invite = false;
+            self.inviting.cancel();
+            self.wave = None;
+            self.invite_states.clear();
+            self.clear_directory();
+            self.feedback = None;
+            if matches!(
+                self.pending_action,
+                Some(super::Action::Invite | super::Action::Open(_))
+            ) {
+                self.pending_action = None;
+            }
+        }
         if friends_changed {
             self.invite_states
                 .retain(|id, _| next.friends.iter().any(|f| f.id == *id));
@@ -64,8 +78,14 @@ impl Controller {
                 self.session.auto_invite = false;
             }
         }
-        if self.cfg.home != next.home || self.cfg.redirect_home != next.redirect_home {
+        if self.cfg.home_enabled != next.home_enabled
+            || self.cfg.home != next.home
+            || self.cfg.redirect_home != next.redirect_home
+        {
             self.session.cancel_home();
+            if matches!(self.pending_action, Some(super::Action::Home)) {
+                self.pending_action = None;
+            }
             if self.reason != Some(Reason::Incoming) {
                 self.cancel_open();
             }
@@ -84,10 +104,13 @@ impl Controller {
         if self.cfg.auto_updates != next.auto_updates {
             self.updates.cancel();
         }
-        if self.cfg.pending_steam_user != next.pending_steam_user {
+        if self.cfg.pending_steam_user != next.pending_steam_user
+            || self.cfg.home_enabled != next.home_enabled
+        {
             self.steam_message = None;
             self.steam_idle = None;
         }
+        self.controls.enable(&self.app, next.avatars_enabled);
         self.cfg = next;
         if friends_changed {
             let cancel_current = self.wave.as_ref().is_some_and(|wave| {
@@ -122,7 +145,8 @@ impl Controller {
         let (Some(user), Some(home)) = (self.cfg.pending_steam_user, self.cfg.home.as_ref()) else {
             return;
         };
-        if self.config_error.is_some()
+        if !self.cfg.home_enabled
+            || self.config_error.is_some()
             || self.steam.busy()
             || self.game.is_some()
             || (running && !steam::idle())

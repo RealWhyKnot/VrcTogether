@@ -34,6 +34,9 @@ pub struct Home {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default, deny_unknown_fields)]
 pub struct Settings {
+    pub party_enabled: bool,
+    pub home_enabled: bool,
+    pub avatars_enabled: bool,
     pub friends: Vec<Friend>,
     pub home: Option<Home>,
     pub open_invites: bool,
@@ -47,6 +50,9 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
+            party_enabled: true,
+            home_enabled: true,
+            avatars_enabled: true,
             friends: Vec::new(),
             home: None,
             open_invites: false,
@@ -62,6 +68,9 @@ impl Default for Settings {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", default, deny_unknown_fields)]
 struct StoredSettings {
+    party_enabled: bool,
+    home_enabled: bool,
+    avatars_enabled: bool,
     friend: Option<Friend>,
     friends: Vec<Friend>,
     home: Option<Home>,
@@ -77,6 +86,9 @@ impl Default for StoredSettings {
     fn default() -> Self {
         let base = Settings::default();
         Self {
+            party_enabled: base.party_enabled,
+            home_enabled: base.home_enabled,
+            avatars_enabled: base.avatars_enabled,
             friend: None,
             friends: base.friends,
             home: base.home,
@@ -117,15 +129,17 @@ fn label(input: &str) -> Result<String, &'static str> {
 
 impl Settings {
     pub fn active_friends(&self) -> impl Iterator<Item = &Friend> {
-        self.friends.iter().filter(|f| f.active)
+        self.friends
+            .iter()
+            .filter(|f| self.party_enabled && f.active)
     }
 
     pub fn has_active_friends(&self) -> bool {
-        self.friends.iter().any(|f| f.active)
+        self.active_friends().next().is_some()
     }
 
     pub fn is_active_friend(&self, id: &UserId) -> bool {
-        self.friends.iter().any(|f| f.active && f.id == *id)
+        self.active_friends().any(|f| f.id == *id)
     }
 
     pub fn add_friend(&mut self, value: &str, name: &str) -> Result<(), &'static str> {
@@ -246,6 +260,9 @@ impl Settings {
             stored.friends.push(friend);
         }
         let settings = Self {
+            party_enabled: stored.party_enabled,
+            home_enabled: stored.home_enabled,
+            avatars_enabled: stored.avatars_enabled,
             friends: stored.friends,
             home: stored.home,
             open_invites: stored.open_invites,

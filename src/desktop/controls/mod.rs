@@ -32,11 +32,13 @@ use zeroize::Zeroizing;
 const RELAY: &str = "wss://whyknot.dev/api/vrctogether/ws";
 const WINDOW: &str = "avatars";
 const CLOSED: &str = "Open Avatar controls again.";
+const DISABLED: &str = "Turn on Avatar controls in Settings first.";
 
 #[derive(Clone)]
 pub(super) struct Controls(Arc<Mutex<Inner>>);
 
 struct Inner {
+    enabled: bool,
     store: Store,
     user: Option<UserId>,
     agent: Option<String>,
@@ -256,6 +258,7 @@ impl Inner {
 impl Controls {
     pub(super) fn new(dir: &Path, agent: Option<String>) -> Self {
         Self(Arc::new(Mutex::new(Inner {
+            enabled: true,
             store: Store::open(dir),
             user: None,
             agent,
@@ -267,6 +270,25 @@ impl Controls {
             launch: 0,
             worker: None,
         })))
+    }
+
+    pub(super) fn enable(&self, app: &AppHandle, enabled: bool) {
+        let Ok(mut inner) = self.0.lock() else { return };
+        if enabled == inner.enabled {
+            return;
+        }
+        inner.enabled = enabled;
+        inner.opened = false;
+        if !enabled {
+            inner.stop();
+            inner.account = None;
+            inner.user = None;
+            inner.endpoint = None;
+            drop(inner);
+            if let Some(window) = app.get_webview_window(WINDOW) {
+                let _ = window.destroy();
+            }
+        }
     }
 
     pub(super) fn active(&self) -> bool {
@@ -293,6 +315,10 @@ impl Controls {
 
 impl Controller {
     pub(super) fn sync_controls(&self) {
+        if !self.cfg.avatars_enabled || self.config_error.is_some() {
+            self.controls.enable(&self.app, false);
+            return;
+        }
         let Ok(mut inner) = self.controls.0.lock() else {
             return;
         };
@@ -376,6 +402,10 @@ pub(super) fn open_window(app: &AppHandle, focus: bool) {
 }
 
 fn show_window(app: &AppHandle, focus: bool) -> Result<(), &'static str> {
+    let state = app.state::<Controls>();
+    if !state.0.lock().map_err(|_| CLOSED)?.enabled {
+        return Err(DISABLED);
+    }
     let controls = match app.get_webview_window(WINDOW) {
         Some(controls) => controls,
         None => WebviewWindowBuilder::new(app, WINDOW, WebviewUrl::App("avatars.html".into()))
@@ -389,6 +419,10 @@ fn show_window(app: &AppHandle, focus: bool) -> Result<(), &'static str> {
             .build()
             .map_err(|_| CLOSED)?,
     };
+    if !state.0.lock().map_err(|_| CLOSED)?.enabled {
+        let _ = controls.destroy();
+        return Err(DISABLED);
+    }
     controls.unminimize().map_err(|_| CLOSED)?;
     controls.show().map_err(|_| CLOSED)?;
     if focus {
@@ -409,6 +443,9 @@ pub(crate) async fn avatar_controls(
     }
     let app = window.app_handle();
     let mut inner = controls.0.lock().map_err(|_| CLOSED)?;
+    if !inner.enabled {
+        return Err(DISABLED.into());
+    }
     if epoch != inner.epoch && !matches!(command, Command::Snapshot | Command::Stop) {
         return Err("The session changed. Try again.".into());
     }

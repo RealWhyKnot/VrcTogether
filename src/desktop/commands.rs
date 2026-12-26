@@ -13,6 +13,9 @@ use vrctogether::{
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Flag {
+    PartyEnabled,
+    HomeEnabled,
+    AvatarsEnabled,
     AutoInvite,
     OpenInvites,
     RedirectHome,
@@ -117,6 +120,27 @@ pub async fn dispatch(
 
 impl Controller {
     pub fn act(&mut self, cmd: Command) -> Result<(), &'static str> {
+        match &cmd {
+            Command::AddFriend { .. }
+            | Command::EditFriend { .. }
+            | Command::ToggleFriend { .. }
+            | Command::RemoveFriend { .. }
+            | Command::LoadFriends { .. }
+            | Command::Invite { .. }
+            | Command::Switch {
+                flag: Flag::AutoInvite | Flag::OpenInvites,
+                ..
+            } if !self.cfg.party_enabled => return Err("Turn on Party in Settings first."),
+            Command::Home { .. }
+            | Command::RemoveHome
+            | Command::OpenHome
+            | Command::QueueSteam
+            | Command::Switch {
+                flag: Flag::RedirectHome,
+                ..
+            } if !self.cfg.home_enabled => return Err("Turn on Shared home in Settings first."),
+            _ => {}
+        }
         let mut next = self.cfg.clone();
         match cmd {
             Command::Snapshot => return Ok(()),
@@ -234,6 +258,14 @@ impl Controller {
     ) -> Result<(), &'static str> {
         let target = |value: bool| enabled.unwrap_or(!value);
         match flag {
+            Flag::PartyEnabled => next.party_enabled = target(next.party_enabled),
+            Flag::HomeEnabled => {
+                next.home_enabled = target(next.home_enabled);
+                if !next.home_enabled {
+                    next.pending_steam_user = None;
+                }
+            }
+            Flag::AvatarsEnabled => next.avatars_enabled = target(next.avatars_enabled),
             Flag::AutoInvite => {
                 let value = target(self.session.auto_invite);
                 if value && !self.can_auto() {

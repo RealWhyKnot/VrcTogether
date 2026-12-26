@@ -19,6 +19,7 @@ pub struct Tray {
     redirect: CheckMenuItem<Wry>,
     open: MenuItem<Wry>,
     show_on_launch: CheckMenuItem<Wry>,
+    features: Option<(bool, bool, bool)>,
     active: Option<bool>,
     invite_label: String,
 }
@@ -77,25 +78,9 @@ impl Tray {
         let redirect = check("redirect", "Redirect Go Home")?;
         let open = MenuItem::with_id(app, "home", "Open shared home", false, None::<&str>)?;
         let show_on_launch = check("launch", "Show when VRChat starts")?;
-        let menu = MenuBuilder::new(app)
-            .text("show", "Open VRC Together")
-            .separator()
-            .item(&invite)
-            .item(&auto)
-            .item(&incoming)
-            .separator()
-            .item(&open)
-            .item(&redirect)
-            .separator()
-            .text("avatars", "Avatar controls")
-            .item(&stop_controls)
-            .item(&show_on_launch)
-            .text("quit", "Quit")
-            .build()?;
         let icon = TrayIconBuilder::with_id("together")
             .icon(image(false)?)
             .tooltip("VRC Together")
-            .menu(&menu)
             .show_menu_on_left_click(false)
             .on_tray_icon_event(|tray, event| {
                 if matches!(
@@ -151,6 +136,7 @@ impl Tray {
             redirect,
             open,
             show_on_launch,
+            features: None,
             active: None,
             invite_label: "Invite party".into(),
         })
@@ -158,6 +144,34 @@ impl Tray {
 
     pub fn refresh(&mut self, v: &View) -> tauri::Result<()> {
         let cfg = &v.settings;
+        let features = (cfg.party_enabled, cfg.home_enabled, cfg.avatars_enabled);
+        if self.features != Some(features) {
+            let mut menu =
+                MenuBuilder::new(self.icon.app_handle()).text("show", "Open VRC Together");
+            if cfg.party_enabled {
+                menu = menu
+                    .separator()
+                    .item(&self.invite)
+                    .item(&self.auto)
+                    .item(&self.incoming);
+            }
+            if cfg.home_enabled {
+                menu = menu.separator().item(&self.open).item(&self.redirect);
+            }
+            if cfg.avatars_enabled {
+                menu = menu
+                    .separator()
+                    .text("avatars", "Avatar controls")
+                    .item(&self.stop_controls);
+            }
+            self.icon.set_menu(Some(
+                menu.separator()
+                    .item(&self.show_on_launch)
+                    .text("quit", "Quit")
+                    .build()?,
+            ))?;
+            self.features = Some(features);
+        }
         let label = invite_menu_label(v);
         if self.invite_label != label {
             self.invite.set_text(&label)?;
@@ -175,8 +189,10 @@ impl Tray {
         self.redirect.set_checked(cfg.redirect_home)?;
         self.show_on_launch.set_enabled(true)?;
         self.show_on_launch.set_checked(cfg.show_on_launch)?;
-        let active =
-            v.auto_invite || (cfg.open_invites && cfg.has_active_friends()) || cfg.redirect_home;
+        let active = v.controls_active
+            || v.auto_invite
+            || (cfg.open_invites && cfg.has_active_friends())
+            || (cfg.home_enabled && cfg.redirect_home);
         if self.active != Some(active) {
             self.icon.set_icon(Some(image(active)?))?;
             self.icon.set_tooltip(Some(if active {

@@ -43,15 +43,18 @@
     <section id="session" class="session" aria-label="Session" hidden>
       <header>
         <img src="mark.svg" alt="" width="40" height="40">
-        <div class="grow">
-          <h1 id="world" class="clip"></h1>
-          <span id="presence" class="detail clip"></span>
+        <div class="line grow">
+          <div class="clip">
+            <h1 id="world" class="clip"></h1>
+            <span id="presence" class="detail clip"></span>
+          </div>
+          <button id="copyWorld" type="button" class="icon" title="Copy current instance link" aria-label="Copy current instance link" hidden><svg aria-hidden="true"><use href="#glyph-copy"></use></svg></button>
         </div>
         <button type="button" id="updateShortcut" class="text" hidden>Review update</button>
         <button id="avatars" type="button" class="quiet" title="Avatar controls" aria-label="Avatar controls"><svg aria-hidden="true"><use href="#glyph-avatar"></use></svg><span>Avatars</span></button>
         <button id="settings" type="button" class="icon settings" aria-label="Settings" title="Settings"><svg aria-hidden="true"><use href="#glyph-settings"></use></svg></button>
       </header>
-      <section class="group feature" aria-labelledby="partyTitle">
+      <section id="party" class="group feature" aria-labelledby="partyTitle">
         <div class="line identity">
           <svg class="symbol" aria-hidden="true"><use href="#glyph-users"></use></svg>
           <h2 id="partyTitle">Party<span id="partyCount" class="count"></span></h2>
@@ -71,7 +74,7 @@
           </label>
         </div>
       </section>
-      <section class="group home" aria-labelledby="homeName">
+      <section id="home" class="group home" aria-labelledby="homeName">
         <div class="line identity">
           <svg class="symbol" aria-hidden="true"><use href="#glyph-home"></use></svg>
           <h2 id="homeName" class="clip">Shared home</h2>
@@ -85,12 +88,19 @@
           <input type="checkbox" role="switch" id="redirectHome">
         </label>
       </section>
+      <section id="featureStart" aria-labelledby="featureTitle" hidden>
+        <svg aria-hidden="true" class="symbol"><use href="#glyph-avatar"></use></svg>
+        <h2 id="featureTitle"></h2>
+        <p id="featureHint"></p>
+        <button type="button" class="primary" id="chooseFeatures">Choose features</button>
+      </section>
       <p id="feedback" class="feedback" role="status"></p>
     </section>
     <section id="preferences" class="preferences" aria-labelledby="settingsTitle" hidden>
       <header>
         <button id="back" type="button" class="icon back" title="Back" aria-label="Back to session"><svg aria-hidden="true"><use href="#glyph-back"></use></svg></button>
         <h1 id="settingsTitle">Settings</h1>
+        <button type="button" id="manageFeatures" class="end">Features</button>
       </header>
       <div class="section">
         <div class="line">
@@ -106,7 +116,7 @@
         <label class="line switch">Show when VRChat starts<input type="checkbox" role="switch" id="showOnLaunch"></label>
       </div>
       <div class="section">
-        <div class="line">
+        <div class="line" id="steamOptions">
           <div class="grow">
             Steam launch options
             <p id="steamStatus" role="status"></p>
@@ -162,6 +172,23 @@
     </li>
   </template>
 
+  <dialog id="features" aria-labelledby="featuresTitle">
+    <h2 id="featuresTitle">Features</h2>
+    <label class="line switch">
+      <span>Party<small>Invite friends and follow their invites</small></span>
+      <input type="checkbox" role="switch" id="partyEnabled">
+    </label>
+    <label class="line switch">
+      <span>Shared home<small id="homeHintFeature">Save an instance and redirect Go Home</small></span>
+      <input type="checkbox" role="switch" id="homeEnabled">
+    </label>
+    <label class="line switch">
+      <span>Avatar controls<small id="stopHint">Share toggles and switch avatars</small></span>
+      <input type="checkbox" role="switch" id="avatarsEnabled">
+    </label>
+    <p class="error" role="alert" id="featuresError"></p>
+    <div class="line actions"><button type="button" class="end primary" id="featuresDone" data-close>Done</button></div>
+  </dialog>
   <dialog id="picker" aria-labelledby="pickerTitle">
     <div class="line">
       <button type="button" id="pickerBack" class="icon" title="Back to VRChat friends" aria-label="Back to VRChat friends" hidden><svg aria-hidden="true"><use href="#glyph-back"></use></svg></button>

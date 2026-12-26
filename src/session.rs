@@ -268,10 +268,11 @@ impl Session {
         } else if let Some(location) = body.strip_prefix("Joining wrld_") {
             let link = Launch::from_location(&format!("wrld_{}", location.trim()))?;
             let name = self.next_name.take().filter(|s| !s.is_empty());
-            if cfg
-                .home
-                .as_ref()
-                .is_some_and(|h| h.link.same_room(link.location()))
+            if cfg.home_enabled
+                && cfg
+                    .home
+                    .as_ref()
+                    .is_some_and(|h| h.link.same_room(link.location()))
             {
                 self.going_home = None;
             }
@@ -300,6 +301,7 @@ impl Session {
         } else if body.starts_with("Finished entering world.") {
             if self.going_home.take().is_some()
                 && !historical
+                && cfg.home_enabled
                 && cfg.redirect_home
                 && cfg.home.is_some()
                 && ready(self.last_home, now, 5)

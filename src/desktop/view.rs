@@ -139,6 +139,7 @@ impl Controller {
             .cfg
             .friends
             .iter()
+            .filter(|_| self.cfg.party_enabled)
             .map(|f| {
                 let status = self.member_status(&f.id);
                 let is_self = local == Some(&f.id);
@@ -190,11 +191,12 @@ impl Controller {
             controls_active: self.controls.active(),
             world: s.room.as_ref().map(|r| r.name.clone()),
             world_link: s.room.as_ref().map(|r| r.link.clone()),
-            at_home: self
-                .cfg
-                .home
-                .as_ref()
-                .is_some_and(|home| s.in_room(&home.link)),
+            at_home: self.cfg.home_enabled
+                && self
+                    .cfg
+                    .home
+                    .as_ref()
+                    .is_some_and(|home| s.in_room(&home.link)),
             auto_invite: s.auto_invite,
             can_auto: self.can_auto(),
             can_invite: self.can_invite(),

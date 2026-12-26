@@ -91,7 +91,7 @@ impl Controller {
             if id == local {
                 return Err("Choose a friend’s profile instead of your own.");
             }
-            if !self.cfg.friends.iter().any(|f| f.id == id && f.active) {
+            if !self.cfg.is_active_friend(&id) {
                 return Err("Enable this friend in your party first.");
             }
             if self.session.is_present(&id) {
@@ -337,6 +337,11 @@ impl Controller {
     }
 
     pub fn open(&mut self, link: Launch, reason: Reason) -> Result<(), &'static str> {
+        if reason == Reason::Incoming && !self.cfg.party_enabled
+            || reason != Reason::Incoming && !self.cfg.home_enabled
+        {
+            return Err("Turn this feature on in Settings first.");
+        }
         let game = self.game.ok_or("Start VRChat first.")?;
         if self.session.in_room(&link) {
             return Err("You’re already in this instance.");
@@ -450,12 +455,12 @@ impl Controller {
             return true;
         }
         match self.pending_action.take() {
-            Some(Action::Home) if self.cfg.redirect_home => {
+            Some(Action::Home) if self.cfg.home_enabled && self.cfg.redirect_home => {
                 if let Some(home) = &self.cfg.home {
                     let _ = self.open(home.link.clone(), Reason::Home);
                 }
             }
-            Some(Action::Open(link)) if self.cfg.open_invites => {
+            Some(Action::Open(link)) if self.cfg.party_enabled && self.cfg.open_invites => {
                 let _ = self.open(link, Reason::Incoming);
             }
             Some(Action::Invite) if self.session.auto_invite => {
