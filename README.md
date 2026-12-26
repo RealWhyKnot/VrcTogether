@@ -7,6 +7,7 @@
 <p align="center">
   <a href="https://github.com/RealWhyKnot/VrcTogether/releases/latest">Download</a> ·
   <a href="docs/setup.md">Setup guide</a> ·
+  <a href="docs/terms.md">Terms</a> ·
   <a href="docs/privacy.md">Privacy</a> ·
   <a href=".github/SECURITY.md">Security</a> ·
   <a href="LICENSE">GPL-3.0-or-later</a>

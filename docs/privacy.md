@@ -30,6 +30,8 @@ Your friend sees the names and previews you share, the current avatar if it’s 
 
 The two PCs encrypt messages end to end. The relay at `whyknot.dev` sees both IP addresses, when you connect and how much data you send. It pairs the two connections by a room ID derived from the key. If you remember a friend, you’ll use the same room ID next time.
 
+The [relay privacy policy](https://whyknot.dev/privacy) explains how WhyKnot seals edge access logs with public-key encryption and deletes them after 30 days.
+
 The relay doesn’t receive your VRChat login or invite code. Windows can sync your clipboard, and anyone with the code can ask to join. Compare the six digits with your friend before you let them in.
 
 **Updates.** Signed release builds contact GitHub for a version file and download newer installers from GitHub’s release service. Turn off **Automatic updates** in Settings to stop scheduled checks. Manual checks still work.
@@ -43,3 +45,5 @@ To delete the pairing key on your PC, open **Avatar controls** and click **Forge
 To remove the rest, turn off **Start with Windows**, cancel any pending Steam change, sign out and quit from the tray. You can now delete the app’s local data folder. If you changed Steam launch options, [remove the link in Steam](setup.md#change-where-steam-starts-vrchat) and decide whether to keep the backup.
 
 Keep settings, Steam files, VRChat logs, private links, saved connections, invite codes, and device codes out of issue reports.
+
+[Terms of service](terms.md) · [contact@whyknot.dev](mailto:contact@whyknot.dev)
