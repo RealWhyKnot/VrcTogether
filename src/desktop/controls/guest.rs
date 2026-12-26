@@ -60,7 +60,7 @@ async fn listen(mut channel: Channel, ui: &mut Interface, mut saved: bool) -> Re
                         saved = true;
                         ui.emit(Event::Remembered)?;
                     }
-                    Packet::Access { grant, menu } if menu.valid() && (saved || !menu.toggles.is_empty() || !menu.avatars.is_empty()) => {
+                    Packet::Access { grant, menu } if menu.valid() && (saved || menu.can_add || !menu.toggles.is_empty() || !menu.avatars.is_empty()) => {
                         if session.is_none() {
                             deadline = Instant::now() + DURATION;
                         }
@@ -74,7 +74,7 @@ async fn listen(mut channel: Channel, ui: &mut Interface, mut saved: bool) -> Re
                         let (menu, key) = session.as_mut().ok_or(INVALID)?;
                         menu.toggles = toggles;
                         menu.current = current;
-                        if menu.avatars.is_empty() || !menu.valid_selection() {
+                        if (menu.avatars.is_empty() && !menu.can_add) || !menu.valid_selection() {
                             return Err(INVALID.into());
                         }
                         *key = grant;
@@ -87,9 +87,7 @@ async fn listen(mut channel: Channel, ui: &mut Interface, mut saved: bool) -> Re
                         ui.emit(Event::Values { values })?;
                     }
                     Packet::Feedback { result } if session.is_some() => {
-                        if !matches!(result, Feedback::Changing) {
-                            pending = None;
-                        }
+                        pending = pending.filter(|_| matches!(result, Feedback::Changing)).map(|_| Instant::now());
                         ui.emit(Event::Feedback { result })?;
                     }
                     Packet::Image { slot, jpeg } if image == Some(slot) && protocol::valid_preview(&jpeg) => {
@@ -105,8 +103,9 @@ async fn listen(mut channel: Channel, ui: &mut Interface, mut saved: bool) -> Re
                 if matches!(action, Action::Preview { revision: rev, .. } if rev != revision) {
                     continue;
                 }
+                let adding = matches!(action, Action::AddPublic { revision: rev, .. } if menu.can_add && rev == revision);
                 let Some(request) = protocol::command(action, menu, revision, *grant) else {
-                    ui.error("The list changed. Choose again.")?;
+                    ui.error(if adding { "Paste a VRChat avatar link or ID." } else { "The list changed. Choose again." })?;
                     continue;
                 };
                 if matches!(request.change, Change::Preview) {

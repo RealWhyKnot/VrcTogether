@@ -9,8 +9,10 @@
   <link rel="stylesheet" href="avatars.css">
   <link rel="stylesheet" href="expressions.css">
   <link rel="stylesheet" href="library.css">
+  <link rel="stylesheet" href="public-avatars.css">
   <script defer src="common.js"></script>
   <script defer src="avatar-menu.js"></script>
+  <script defer src="public-avatars.js"></script>
   <script defer src="expressions.js"></script>
   <script defer src="library.js"></script>
   <script defer src="avatars.js"></script>
@@ -22,6 +24,8 @@
     <symbol id="glyph-user-round" viewBox="0 0 24 24"><circle cx="12" cy="8" r="5" /><path d="M20 21a8 8 0 0 0-16 0" /></symbol>
     <symbol id="glyph-users-round" viewBox="0 0 24 24"><path d="M18 21a8 8 0 0 0-16 0" /><circle cx="10" cy="8" r="5" /><path d="M22 20c0-3.37-2-6.5-4-8a5 5 0 0 0-.45-8.3" /></symbol>
     <symbol id="glyph-check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5" /></symbol>
+    <symbol id="glyph-plus" viewBox="0 0 24 24"><path d="M5 12h14M12 5v14" /></symbol>
+    <symbol id="glyph-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" /><path d="M2 12h20M12 2a16 16 0 0 1 0 20 16 16 0 0 1 0-20" /></symbol>
     <symbol id="glyph-chevron-left" viewBox="0 0 24 24"><path d="m15 18-6-6 6-6" /></symbol>
     <symbol id="glyph-chevron-right" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6" /></symbol>
     <symbol id="glyph-search" viewBox="0 0 24 24"><path d="m21 21-4.34-4.34" /><circle cx="11" cy="11" r="8" /></symbol>
@@ -100,11 +104,35 @@
         <div class="intro">
           <svg aria-hidden="true"><use href="#glyph-shield-check"></use></svg>
           <h2 id="accessTitle"></h2>
-          <p id="savedScope"></p>
+          <ul id="savedScope" aria-labelledby="accessTitle"></ul>
           <small id="savedExpiry">Until you forget this friend</small>
+          <button id="editAccess" hidden>Edit access</button>
         </div>
       </div>
     </section>
+    <dialog id="publicDialog" aria-labelledby="publicTitle" aria-describedby="publicHint">
+      <div class="row">
+        <svg aria-hidden="true"><use href="#glyph-globe"></use></svg>
+        <h2 id="publicTitle">Public avatars</h2>
+        <button id="closePublic" type="button" class="icon" title="Close" aria-label="Close public avatars"><svg aria-hidden="true"><use href="#glyph-x"></use></svg></button>
+      </div>
+      <p id="publicHint"></p>
+      <form id="publicForm">
+        <label for="publicInput">VRChat avatar link or ID</label>
+        <div class="row">
+          <input id="publicInput" type="text" placeholder="Paste link or avtr_…" spellcheck="false" autocomplete="off" maxlength="1024" autofocus aria-describedby="publicError">
+          <button id="publicSubmit" type="submit" class="primary" disabled>Add</button>
+        </div>
+      </form>
+      <div class="row" id="publicTools">
+        <button id="addCurrent" type="button" class="text"><svg aria-hidden="true"><use href="#glyph-plus"></use></svg>Add current avatar</button>
+        <input id="findPublic" type="search" aria-label="Find saved public avatars" placeholder="Find avatar" maxlength="100" autocomplete="off" spellcheck="false" hidden>
+      </div>
+      <p id="publicError" class="error" role="alert"></p>
+      <p id="publicResult" role="status"></p>
+      <ul id="publicItems" aria-label="Saved public avatars"></ul>
+      <p id="noPublicMatches" hidden>No matching avatars</p>
+    </dialog>
     <dialog id="forgetPrompt" class="connection-dialog forget-dialog" aria-labelledby="forgetTitle" aria-describedby="forgetEffect forgetHint">
       <section class="intro">
         <svg aria-hidden="true"><use href="#glyph-link-2-off"></use></svg>
@@ -169,8 +197,18 @@
         <div class="access" id="access">
           <h2>Friend access</h2>
           <label class="switch row">
-            <span>Allow avatar changes<small id="avatarHint">All uploads and purchases</small></span>
-            <input id="allowAvatars" type="checkbox" role="switch" aria-label="Allow avatar changes" aria-describedby="avatarHint">
+            <span>Owned avatars<small id="avatarHint">All uploads and purchases</small></span>
+            <input id="allowAvatars" type="checkbox" role="switch" aria-label="Share owned avatars" aria-describedby="avatarHint">
+          </label>
+          <div id="publicAccess" class="switch row" hidden>
+            <button type="button" class="text" id="managePublic" aria-haspopup="dialog">
+              Public avatars <span id="publicCount"></span><svg aria-hidden="true"><use href="#glyph-chevron-right"></use></svg>
+            </button>
+            <input id="sharePublic" type="checkbox" role="switch" aria-label="Share public avatars" title="Share public avatars">
+          </div>
+          <label id="addPermission" class="switch row" hidden>
+            Let friend add avatars
+            <input id="friendAdds" type="checkbox" role="switch" aria-label="Let friend add public avatars">
           </label>
           <button id="signIn" class="text" hidden>Sign in to share avatars</button>
         </div>
@@ -209,6 +247,8 @@
         <button id="collection" class="category"><svg aria-hidden="true"><use href="#glyph-layout-grid"></use></svg>All avatars<span></span></button>
         <button id="uploads" class="category"><svg aria-hidden="true"><use href="#glyph-cloud-upload"></use></svg>Uploaded<span></span></button>
         <button id="purchases" class="category"><svg aria-hidden="true"><use href="#glyph-shopping-bag"></use></svg>Purchased<span></span></button>
+        <button id="publicAvatars" class="category" hidden><svg aria-hidden="true"><use href="#glyph-globe"></use></svg>Public<span></span></button>
+        <button id="addPublic" type="button" aria-haspopup="dialog" hidden><svg aria-hidden="true"><use href="#glyph-plus"></use></svg>Add public avatar</button>
       </nav>
       <div class="browse">
         <div class="toolbar">
@@ -220,7 +260,7 @@
         <div id="grid" role="radiogroup" aria-label="Avatars"></div>
         <div id="noAvatars" hidden>
           <svg aria-hidden="true"><use href="#glyph-search"></use></svg>
-          <h2>No matching avatars</h2>
+          <h2 id="emptyLibrary">No matching avatars</h2>
           <button id="resetAvatarSearch">Clear search</button>
         </div>
         <nav id="avatarPager" class="pager" aria-label="avatar pages">

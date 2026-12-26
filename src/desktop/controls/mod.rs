@@ -3,6 +3,7 @@ mod guest;
 mod owner;
 mod previews;
 mod protocol;
+mod public;
 mod remember;
 mod transport;
 
@@ -53,6 +54,7 @@ struct Inner {
 
 enum Start {
     Host,
+    Edit(Arc<Link>),
     Join(Zeroizing<String>, bool),
     Resume(Arc<Link>),
 }
@@ -90,6 +92,7 @@ pub(crate) struct Context {
 struct AccessSummary {
     toggles: usize,
     avatars: usize,
+    public: protocol::PublicAccess,
 }
 
 #[derive(Clone, Serialize)]
@@ -108,6 +111,7 @@ pub(crate) enum Command {
     Host,
     Join { code: String, remember: bool },
     Resume,
+    Edit,
     Forget,
     Send { action: Action },
     Stop,
@@ -123,6 +127,7 @@ impl Inner {
                     Some(AccessSummary {
                         toggles: access.toggle_count(),
                         avatars: access.avatars.len(),
+                        public: access.public,
                     }),
                 ),
                 None => (Some("guest"), true, None),
@@ -159,8 +164,11 @@ impl Inner {
         }
         let endpoint = self.endpoint;
         let owner = match &mode {
-            Start::Resume(link) => {
+            Start::Edit(link) | Start::Resume(link) => {
                 link.check(self.user.as_ref())?;
+                if matches!(mode, Start::Edit(_)) && link.access.is_none() {
+                    return Err(CLOSED.into());
+                }
                 link.access.is_some()
             }
             _ if self.store.link()?.is_some() => {
@@ -198,6 +206,9 @@ impl Inner {
                     Start::Join(code, remember) => guest::run(RELAY, code, remember, &mut ui).await,
                     Start::Host => {
                         owner::run(RELAY, endpoint.ok_or(osc::NO_OSC)?, account, &mut ui).await
+                    }
+                    Start::Edit(link) => {
+                        owner::edit(endpoint.ok_or(osc::NO_OSC)?, account, link, &mut ui).await
                     }
                     Start::Resume(link) if owner => {
                         owner::resume(
@@ -456,9 +467,14 @@ pub(crate) async fn avatar_controls(
         Command::Join { code, remember } => {
             inner.start(app.clone(), Start::Join(Zeroizing::new(code), remember))?
         }
-        Command::Resume => {
+        Command::Resume | Command::Edit => {
             let link = inner.store.link()?.ok_or(CLOSED)?;
-            inner.start(app.clone(), Start::Resume(link))?;
+            let mode = if matches!(command, Command::Edit) {
+                Start::Edit(link)
+            } else {
+                Start::Resume(link)
+            };
+            inner.start(app.clone(), mode)?;
         }
         Command::Forget => {
             inner.stop();

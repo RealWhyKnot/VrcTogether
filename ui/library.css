@@ -80,9 +80,9 @@
   gap: var(--space);
   text-align: center;
 }
-#noAvatars svg { --symbol: 4.5rem; justify-self: center; color: var(--muted); }
+#noAvatars > svg { --symbol: 4.5rem; justify-self: center; color: var(--muted); }
 #library:has(#noAvatars:not([hidden])) .preview:has(#portrait[hidden]) { display: none; }
-#library:has(#noAvatars:not([hidden])):has(#portrait[hidden]) .browse { grid-column: 2 / -1; }
+#library:has(#noAvatars:not([hidden])):has(#portrait[hidden]) .browse:has(.toolbar:not([hidden])) { grid-column: 2 / -1; }
 #avatarPager { padding-bottom: var(--gap); gap: var(--gap); }
 .tile {
   position: relative;

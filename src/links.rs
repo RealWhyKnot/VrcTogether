@@ -71,6 +71,22 @@ impl TryFrom<String> for UserId {
 pub struct AvatarId(String);
 
 impl AvatarId {
+    pub fn from_input(value: &str) -> Option<Self> {
+        let value = value.trim();
+        if value.len() > 1024 {
+            return None;
+        }
+        if let Some(id) = Self::parse(value) {
+            return Some(id);
+        }
+        let url = clean_url(value).filter(vrchat_site)?;
+        Self::parse(
+            url.path()
+                .trim_end_matches('/')
+                .strip_prefix("/home/avatar/")?,
+        )
+    }
+
     pub fn parse(value: &str) -> Option<Self> {
         valid_id(value, "avtr_").then(|| Self(value.to_ascii_lowercase()))
     }

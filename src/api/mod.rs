@@ -2,7 +2,7 @@ mod auth;
 mod avatars;
 
 pub use auth::{Approval, Device, LoginOutcome, TwoFactorMethod};
-pub use avatars::{Avatar, Library};
+pub use avatars::{Avatar, Library, MAX_AVATARS};
 
 use crate::{
     config::{is_unsafe_text_char, sanitize_text},

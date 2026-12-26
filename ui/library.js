@@ -1,7 +1,8 @@
 "use strict";
 
 const library = (() => {
-  const categories = { collection: "All avatars", uploads: "Uploaded", purchases: "Purchased" };
+  const categories = { collection: "All avatars", uploads: "Uploaded", purchases: "Purchased", publicAvatars: "Public" };
+  const categoryOf = item => item.public ? "publicAvatars" : item.purchased ? "purchases" : "uploads";
   const compact = matchMedia("(max-width: 56rem)");
   const short = matchMedia("(max-height: 39rem)");
   const collator = new Intl.Collator(undefined, { sensitivity: "base", numeric: true });
@@ -60,7 +61,9 @@ const library = (() => {
   function controls() {
     const wearing = selected === current;
     byId("wear").disabled = busy || wearing || selected === undefined;
-    text("wearText", busy ? "Changing…" : wearing ? "Current Avatar" : "Change Into Avatar");
+    byId("addPublic").disabled = busy;
+    if (byId("publicDialog").open) publicAvatars.ready();
+    text("wearText", busy && pending === "wear" ? "Changing…" : wearing ? "Current Avatar" : "Change Into Avatar");
   }
 
   function select(slot) {
@@ -70,7 +73,7 @@ const library = (() => {
     const avatar = avatars[slot];
     text("avatarName", avatar?.name);
     byId("avatarName").title = avatar?.name || "";
-    text("source", avatar ? avatar.purchased ? "Purchased" : "Uploaded" : "");
+    text("source", avatar ? categories[categoryOf(avatar)] : "");
     for (const [i, tile] of tiles) {
       tile.setAttribute("aria-checked", String(i === slot));
       tile.tabIndex = i === slot ? 0 : -1;
@@ -110,6 +113,9 @@ const library = (() => {
     grid.replaceChildren(...group.map(tile));
     visible("grid", group.length);
     visible("noAvatars", !group.length);
+    byId("noAvatars").querySelector("use").setAttribute("href", avatars.length ? "#glyph-search" : "#glyph-globe");
+    text("emptyLibrary", avatars.length ? "No matching avatars" : "No public avatars yet");
+    visible("resetAvatarSearch", !!avatars.length);
     paginate("avatar", page, Math.ceil(matches.length / size));
     select(group.includes(selected) ? selected : group[0] ?? current);
     if (restoreFocus) tiles.get(selected)?.focus({ preventScroll: true });
@@ -119,7 +125,7 @@ const library = (() => {
     const query = byId("avatarFilter").value.trim().toLowerCase();
     matches = [];
     for (const [slot, avatar] of avatars.entries()) {
-      if (category !== "collection" && avatar.purchased !== (category === "purchases")) continue;
+      if (category !== "collection" && categoryOf(avatar) !== category) continue;
       if (avatar.name.toLowerCase().includes(query)) matches.push(slot);
     }
     if (alphabetical) matches.sort((a, b) => collator.compare(avatars[a].name, avatars[b].name));
@@ -151,6 +157,8 @@ const library = (() => {
     byId("grid").replaceChildren();
     byId("portrait").replaceChildren();
     byId("avatarFilter").value = "";
+    visible("publicAvatars", false);
+    visible("addPublic", false);
     for (const id of ["wearing", "avatarName", "source", "categoryTitle"]) text(id, "");
     byId("avatarName").title = "";
     for (const id of Object.keys(categories)) byId(id).querySelector("span").textContent = "";
@@ -159,7 +167,7 @@ const library = (() => {
   function open(menu, keep) {
     if (!keep) {
       reset();
-      if (!menu.avatars.length) return;
+      if (!menu.avatars.length && !menu.canAdd) return;
       avatars = menu.avatars;
     }
     loading = undefined;
@@ -169,14 +177,24 @@ const library = (() => {
     text("wearing", avatars[current]?.name);
     if (keep) return draw();
     alphabetical = false;
-    const purchased = avatars.reduce((sum, item) => sum + Number(item.purchased), 0);
-    const counts = { collection: avatars.length, uploads: avatars.length - purchased, purchases: purchased };
+    const counts = { collection: avatars.length, uploads: 0, purchases: 0, publicAvatars: 0 };
+    for (const avatar of avatars) counts[categoryOf(avatar)]++;
+    visible("publicAvatars", counts.publicAvatars);
+    visible("addPublic", menu.canAdd);
+    visible("uploads", counts.uploads);
+    visible("purchases", counts.purchases);
+    visible("collection", avatars.length);
+    byId("library").querySelector(".toolbar").hidden = !avatars.length;
+    if (!avatars.length && menu.canAdd) publicAvatars.open(true);
     for (const [id, count] of Object.entries(counts)) {
       byId(id).querySelector("span").textContent = count;
       byId(id).disabled = !count;
     }
     sortLabel();
-    choose("collection", current);
+    if (menu.added) {
+      choose("publicAvatars", avatars.length - 1);
+      tiles.get(selected)?.focus({ preventScroll: true });
+    } else choose("collection", current);
   }
 
   for (const id of Object.keys(categories)) click(id, () => choose(id));

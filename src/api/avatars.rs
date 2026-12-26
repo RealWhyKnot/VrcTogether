@@ -13,7 +13,7 @@ use std::{
 };
 use uuid::Uuid;
 
-const MAX_AVATARS: usize = 8192;
+pub const MAX_AVATARS: usize = 8192;
 
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -21,6 +21,8 @@ pub struct Avatar {
     pub id: AvatarId,
     pub name: String,
     pub purchased: bool,
+    #[serde(default)]
+    pub public: bool,
     image: Option<String>,
 }
 
@@ -30,6 +32,7 @@ impl Avatar {
     }
 }
 
+#[derive(Clone)]
 pub struct Library {
     pub avatars: Vec<Avatar>,
     source: Option<(Api, Client)>,
@@ -43,6 +46,47 @@ struct Record {
     author_id: String,
     thumbnail_image_url: Option<String>,
     release_status: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Wearing {
+    id: UserId,
+    current_avatar: AvatarId,
+}
+
+impl Wearing {
+    async fn check(reply: Response, owner: &UserId, current: &AvatarId) -> Result<(), Failure> {
+        Api::success(&reply)?;
+        let wearing: Self = Api::json(reply).await?;
+        if wearing.id != *owner || wearing.current_avatar != *current {
+            return Err(Failure::Forbidden);
+        }
+        Ok(())
+    }
+}
+
+impl Record {
+    fn avatar(self, purchased: bool, public: bool) -> Option<Avatar> {
+        let name = sanitize_text(&self.name, 100).trim().to_owned();
+        if name.is_empty()
+            || matches!(
+                self.release_status.as_deref(),
+                Some("hidden" | "blocked" | "deleted")
+            )
+        {
+            return None;
+        }
+        Some(Avatar {
+            id: self.id,
+            name,
+            purchased,
+            public,
+            image: self
+                .thumbnail_image_url
+                .filter(|url| thumbnail(url).is_some()),
+        })
+    }
 }
 
 impl Api {
@@ -65,21 +109,32 @@ impl Api {
         result
     }
 
-    pub async fn library(&self, owner: &UserId, current: &AvatarId) -> Result<Library, Failure> {
-        #[derive(Deserialize)]
-        #[serde(rename_all = "camelCase")]
-        struct Wearing {
-            id: UserId,
-            current_avatar: AvatarId,
-        }
+    pub async fn verify_wearing(&self, owner: &UserId, current: &AvatarId) -> Result<(), Failure> {
         let reply = self
             .avatar_request(self.client.get(self.endpoint("auth/user")))
             .await?;
+        Wearing::check(reply, owner, current).await
+    }
+
+    pub async fn public_avatar(&self, id: &AvatarId) -> Result<Avatar, Failure> {
+        let endpoint = self.endpoint(&format!("avatars/{}", id.as_str()));
+        let reply = self.avatar_request(self.client.get(endpoint)).await?;
         Self::success(&reply)?;
-        let wearing: Wearing = Self::json(reply).await?;
-        if wearing.id != *owner || wearing.current_avatar != *current {
+        let item: Record = Self::json(reply).await?;
+        if item.id != *id || item.release_status.as_deref() != Some("public") {
             return Err(Failure::Forbidden);
         }
+        item.avatar(false, true).ok_or(Failure::Invalid)
+    }
+
+    pub async fn select_public(&self, owner: &UserId, id: &AvatarId) -> Result<(), Failure> {
+        let endpoint = self.endpoint(&format!("avatars/{}/select", id.as_str()));
+        let reply = self.avatar_request(self.client.put(endpoint)).await?;
+        Wearing::check(reply, owner, id).await
+    }
+
+    pub async fn library(&self, owner: &UserId, current: &AvatarId) -> Result<Library, Failure> {
+        self.verify_wearing(owner, current).await?;
         let mut included = HashSet::new();
         let mut avatars = Vec::new();
         for (purchased, path, size) in [(false, "avatars", 50), (true, "avatars/licensed", 100)] {
@@ -113,24 +168,11 @@ impl Api {
                     if !seen.insert(item.id.clone()) {
                         continue;
                     }
-                    let name = sanitize_text(&item.name, 100).trim().to_owned();
-                    if name.is_empty()
-                        || matches!(
-                            item.release_status.as_deref(),
-                            Some("hidden" | "blocked" | "deleted")
-                        )
-                        || !included.insert(item.id.clone())
+                    if let Some(avatar) = item.avatar(purchased, false)
+                        && included.insert(avatar.id.clone())
                     {
-                        continue;
+                        avatars.push(avatar);
                     }
-                    avatars.push(Avatar {
-                        id: item.id,
-                        name,
-                        purchased,
-                        image: item
-                            .thumbnail_image_url
-                            .filter(|url| thumbnail(url).is_some()),
-                    });
                 }
                 if count < size {
                     break;
@@ -153,6 +195,7 @@ impl Library {
         avatars.len() <= MAX_AVATARS
             && avatars.iter().all(|a| {
                 seen.insert(&a.id)
+                    && !(a.public && a.purchased)
                     && !a.name.is_empty()
                     && sanitize_text(&a.name, 100) == a.name
                     && a.image
@@ -209,10 +252,18 @@ fn thumbnail(value: &str) -> Option<Url> {
 impl Library {
     pub async fn image(&self, slot: usize) -> Result<Vec<u8>, Failure> {
         let (api, media) = self.source.as_ref().ok_or(Failure::Invalid)?;
-        let url = self
-            .avatars
-            .get(slot)
-            .and_then(|avatar| avatar.image.as_deref().and_then(thumbnail))
+        let avatar = self.avatars.get(slot).ok_or(Failure::Invalid)?;
+        let checked;
+        let avatar = if avatar.public {
+            checked = api.public_avatar(&avatar.id).await?;
+            &checked
+        } else {
+            avatar
+        };
+        let url = avatar
+            .image
+            .as_deref()
+            .and_then(thumbnail)
             .ok_or(Failure::Invalid)?;
         let request = api.client.get(url).timeout(Duration::from_secs(6));
         let mut reply = api.avatar_request(request).await?;

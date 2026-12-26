@@ -52,14 +52,16 @@ function display(panel) {
     dialog.append(byId("message"));
     dialog.showModal();
   }
-  text("title", !active ? "Avatar controls" : sharing ? "Sharing my avatar" : "Friend’s avatar");
+  const editing = sharing && context.saved && paused;
+  text("title", editing ? "Edit access" : !active ? "Avatar controls" : sharing ? "Sharing my avatar" : "Friend’s avatar");
   text("identity", sharing ? context.account || "VRChat" : "");
   sessionClock();
-  visible("joinFriend", !active && panel === "expressions");
-  visible("stop", active || (context.saved && !paused && context.ready));
+  visible("joinFriend", !context.saved && !active && panel === "expressions");
+  visible("stop", editing || active || (context.saved && !paused && context.ready));
   visible("forget", context.saved);
   if (!context.saved && forgetPrompt.open) forgetPrompt.close();
-  text("stopLabel", context.saved ? "Pause" : sharing ? "Stop sharing" : "Disconnect");
+  byId("stop").querySelector("use").setAttribute("href", editing ? "#glyph-arrow-left" : "#glyph-link-2-off");
+  text("stopLabel", editing ? "Back" : context.saved ? "Pause" : sharing ? "Stop sharing" : "Disconnect");
   visible("tabs", active && hasBoth);
   byId("showExpressions").setAttribute("aria-pressed", String(panel === "expressions"));
   byId("showLibrary").setAttribute("aria-pressed", String(panel === "library"));
@@ -119,12 +121,15 @@ function savedScreen() {
     attempts ? "Trying to reconnect…" : "Reconnecting automatically");
   text("accessTitle", invalid ? "Saved on this PC" : context.saved === "owner" ? "Friend access" : "Friend’s avatar");
   const access = context.access;
-  text("savedScope", invalid ? "This link can’t reconnect." : access ?
+  const scope = invalid ? ["This link can’t reconnect."] : access ?
     [access.toggles === 1 ? "1 saved toggle" : access.toggles + " saved toggles",
-      access.avatars ? "Avatar switching on" : "Avatar switching off"].join("\n") :
-    "Your friend chooses which controls to share.");
+      access.avatars ? "Owned avatars on" : "Owned avatars off",
+      access.public?.add ? "Can add public avatars" : access.public?.share ? "Public avatars on" : ""] :
+    ["Your friend chooses which controls to share."];
+  byId("savedScope").replaceChildren(...scope.filter(Boolean).map(value => element("li", "", value)));
   visible("savedExpiry", !invalid);
   visible("resume", context.ready && !role);
+  visible("editAccess", paused && context.ready && !role && context.saved === "owner");
   display("saved");
 }
 
@@ -137,6 +142,7 @@ function clearSession() {
   editingAvatar = restoreDraft = undefined;
   active = hasBoth = false;
   expressions.reset();
+  publicAvatars.reset();
   library.reset();
   byId("autoJoin").checked = byId("remember").checked = false;
   byId("code").value = "";
@@ -165,8 +171,8 @@ function retrySaved() {
 
 function ownerDraft() {
   if (role !== "owner" || active || !editingAvatar || context.saved) return;
-  const { selection, avatars } = expressions.choices();
-  return { avatar: editingAvatar, selected: new Set(selection), avatars };
+  const { selection, avatars, public: access } = expressions.choices();
+  return { avatar: editingAvatar, selected: new Set(selection), avatars, access };
 }
 
 function changed(next) {
@@ -213,7 +219,8 @@ async function connect(nextRole, code, draft) {
   if (context.saved) savedScreen();
   else waiting(code ? "Joining your friend…" : "Reading avatar toggles…");
   try {
-    const next = await invoke(context.saved ? { kind: "resume" } : code ? { kind: "join", code, remember } : { kind: "host" });
+    const next = await invoke(context.saved ? { kind: paused ? "edit" : "resume" } :
+      code ? { kind: "join", code, remember } : { kind: "host" });
     if (startQueue !== queue) return;
     context = next;
     startQueue = undefined;
@@ -282,6 +289,8 @@ async function send(action) {
     finishChange();
     expressions.saving(false);
     byId("approve").disabled = false;
+    if (["addPublic", "removePublic"].includes(action.kind) &&
+        publicAvatars.fail(typeof error === "string" ? error : "Couldn’t update the avatar list.")) return;
     report(error);
   }
 }
@@ -308,8 +317,15 @@ function feedback(result) {
     wait: "Give VRChat a moment, then try again.",
     changing: "Changing avatar…",
     switched: context.saved ? "Avatar changed." : "Avatar changed. Toggle access has reset.",
-    unchanged: "VRChat didn’t apply the change."
+    unchanged: "VRChat didn’t apply the change.",
+    notPublic: "VRChat couldn’t find a public avatar at that link.",
+    alreadyListed: "That avatar is already on the list.",
+    listFull: "The public avatar list is full.",
+    unavailable: "Couldn’t confirm the change with VRChat.",
+    denied: "Public avatar access is off.",
+    limited: "VRChat is busy. Try again later."
   };
+  if (role === "guest" && publicAvatars.fail(notes[result] || "Couldn’t update the avatar list.")) return;
   notifyUser(notes[result], result === "unchanged");
 }
 
@@ -328,11 +344,12 @@ function confirmFriend(data) {
   if (!data.owner) text("grant", data.remember ? "Reconnect if your friend allows it." : "Access lasts up to one hour.");
   byId("approve").disabled = false;
   if (data.owner) {
-    const { selection, avatars } = expressions.choices();
+    const { selection, avatars, public: access } = expressions.choices();
     const grants = [];
     if (selection.length) grants.push(selection.length + (selection.length === 1 ? " toggle" : " toggles"));
-    if (avatars) grants.push("all owned avatars");
-    text("grant", grants.join(" and "));
+    if (avatars) grants.push("Owned avatars");
+    if (access.share) grants.push(access.add ? "Switch and add public avatars" : "Switch between listed public avatars");
+    text("grant", grants.join("\n"));
   }
   display("confirm");
   byId("cancel").focus({ preventScroll: true });
@@ -347,7 +364,8 @@ async function disconnected(data) {
     if (stopping || data.epoch !== context.epoch) return;
   }
   clearSession();
-  if (context.saved && context.saved !== "invalid") retrySaved();
+  if (paused && context.saved === "owner") notifyUser(data.message || "Access saved.", !!data.message);
+  else if (context.saved && context.saved !== "invalid") retrySaved();
   else notifyUser(data.message || "Avatar session ended.", !!data.message);
 }
 
@@ -367,13 +385,14 @@ function receive(data) {
       number = undefined;
       text("digits", "");
       text("grant", "");
-      const changedAvatar = active && !data.selected.length && data.avatars;
+      const changedAvatar = active && editingAvatar !== data.avatar && !data.selected.length;
       active = data.live;
       revision = data.revision;
       const restored = restoreDraft && !data.live && restoreDraft.avatar === data.avatar;
       if (restored) {
         data.selected = data.toggles.map(([name]) => name).filter(name => restoreDraft.selected.has(name));
         data.avatars = restoreDraft.avatars && !!context.account;
+        if (context.account) data.public = restoreDraft.access;
       }
       editingAvatar = data.avatar;
       restoreDraft = undefined;
@@ -383,6 +402,10 @@ function receive(data) {
       if (changedAvatar) notifyUser("No toggles shared. Choose any you want to allow.");
       break;
     }
+    case "publicList":
+      revision = data.revision;
+      publicAvatars.update(data);
+      break;
     case "loading":
       waiting(data.library ? "Loading owned avatars…" : "Creating invite…");
       break;
@@ -408,7 +431,8 @@ function receive(data) {
       revision = data.revision;
       const keepLibrary = data.kind === "selection";
       const menu = keepLibrary ? data : data.menu;
-      const hasAvatars = keepLibrary || menu.avatars.length > 0;
+      const hasAvatars = keepLibrary || menu.avatars.length > 0 || menu.canAdd;
+      publicAvatars.received(menu, keepLibrary);
       hasBoth = hasAvatars && menu.toggles.length > 0;
       expressions.open(menu, false);
       library.open(menu, keepLibrary);
@@ -428,7 +452,7 @@ function receive(data) {
       expressions.endBatch();
       expressions.saving(false);
       if (role === "guest") finishChange();
-      notifyUser(data.message, true);
+      if (!publicAvatars.fail(data.message)) notifyUser(data.message, true);
       break;
     case "end":
       disconnected(data);
@@ -441,6 +465,9 @@ click("host", () => connect("owner"));
 click("joinFriend", () => stop("join"));
 click("stop", () => stop());
 click("resume", resume);
+click("editAccess", () => {
+  if (paused && context.ready && context.saved === "owner") connect("owner");
+});
 click("forget", () => {
   if (stopping || !context.saved || forgetPrompt.open) return;
   expressions.endBatch();
@@ -480,6 +507,7 @@ click("scan", () => {
 });
 click("share", () => {
   if (byId("share").disabled) return;
+  if (publicAvatars.needsAvatar()) return publicAvatars.open();
   if (expressions.endsSession()) return stop();
   expressions.saving(true);
   notifyUser("");

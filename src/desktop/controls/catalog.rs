@@ -40,7 +40,7 @@ pub(super) async fn connected(
             frame = channel.receive() => {
                 let bytes = frame?;
                 if bytes != [0] {
-                    Request::parse(&bytes)?;
+                    Request::read(&bytes, channel).await?;
                     Packet::Feedback { result: Feedback::Wait }.send(channel).await?;
                 }
             }

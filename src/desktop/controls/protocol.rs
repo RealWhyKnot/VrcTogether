@@ -12,7 +12,9 @@ use tokio::{
     sync::mpsc,
     time::{Instant, MissedTickBehavior, interval_at},
 };
+use uuid::Uuid;
 use vrctogether::{
+    api::MAX_AVATARS,
     config::is_unsafe_text_char,
     links::{AvatarId, UserId},
     osc::valid_toggle,
@@ -23,6 +25,19 @@ pub(super) const INVALID: &str = "The controls changed. Connect again.";
 pub(super) const CONFIRM_LIMIT: Duration = Duration::from_secs(120);
 pub(super) const DURATION: Duration = Duration::from_secs(3600);
 pub(super) type Grant = [u8; 16];
+
+#[derive(Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct PublicAccess {
+    pub share: bool,
+    pub add: bool,
+}
+
+#[derive(Serialize)]
+pub(super) struct PublicItem {
+    pub id: AvatarId,
+    pub name: String,
+}
 
 #[derive(Clone, Default)]
 pub(super) struct Revocation(Arc<Mutex<bool>>);
@@ -54,11 +69,23 @@ pub(crate) enum Action {
     Scan {
         selection: Vec<String>,
         avatars: bool,
+        #[serde(default)]
+        public: PublicAccess,
         revision: u32,
     },
     Share {
         selection: Vec<String>,
         avatars: bool,
+        #[serde(default)]
+        public: PublicAccess,
+        revision: u32,
+    },
+    AddPublic {
+        value: String,
+        revision: u32,
+    },
+    RemovePublic {
+        id: AvatarId,
         revision: u32,
     },
     Approve {
@@ -86,6 +113,8 @@ pub(super) struct Choice {
     pub name: String,
     pub purchased: bool,
     pub preview: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub public: bool,
 }
 
 #[derive(Serialize, Deserialize, Clone)]
@@ -94,6 +123,10 @@ pub(super) struct Menu {
     pub toggles: Vec<(String, bool)>,
     pub avatars: Vec<Choice>,
     pub current: Option<u16>,
+    #[serde(default, rename = "canAdd", skip_serializing_if = "std::ops::Not::not")]
+    pub can_add: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub added: bool,
 }
 
 impl Menu {
@@ -111,9 +144,11 @@ impl Menu {
 
     pub fn valid(&self) -> bool {
         self.valid_selection()
-            && self.avatars.len() <= 8192
+            && (!self.added || (self.can_add && self.avatars.last().is_some_and(|a| a.public)))
+            && self.avatars.len() <= MAX_AVATARS
             && self.avatars.iter().all(|item| {
-                !item.name.trim().is_empty()
+                !(item.public && item.purchased)
+                    && !item.name.trim().is_empty()
                     && item.name.len() <= 400
                     && !item.name.chars().any(is_unsafe_text_char)
             })
@@ -128,6 +163,12 @@ pub(super) enum Feedback {
     Unchanged,
     Wait,
     Switched,
+    NotPublic,
+    AlreadyListed,
+    ListFull,
+    Unavailable,
+    Denied,
+    Limited,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -173,7 +214,13 @@ pub(super) enum Event {
         toggles: Vec<(String, bool)>,
         selected: Vec<String>,
         avatars: bool,
+        public: PublicAccess,
+        items: Vec<PublicItem>,
         live: bool,
+        revision: u32,
+    },
+    PublicList {
+        items: Vec<PublicItem>,
         revision: u32,
     },
     Loading {
@@ -242,6 +289,7 @@ pub(super) enum Change {
     Set(bool),
     Wear,
     Preview,
+    AddPublic(AvatarId),
 }
 
 pub(super) struct Request {
@@ -258,24 +306,37 @@ impl Request {
             Change::Set(enabled) => u8::from(enabled),
             Change::Wear => 2,
             Change::Preview => 3,
+            Change::AddPublic(_) => 4,
         };
         bytes[17..].copy_from_slice(&self.slot.to_be_bytes());
         bytes
     }
 
-    pub fn parse(bytes: &[u8]) -> Result<Self> {
+    pub async fn read(bytes: &[u8], channel: &mut Channel) -> Result<Self> {
         let [grant @ .., kind, hi, lo] = bytes else {
             return Err(INVALID.into());
         };
+        let grant = grant.try_into().map_err(|_| INVALID)?;
+        let slot = u16::from_be_bytes([*hi, *lo]);
         let change = match kind {
             0 | 1 => Change::Set(*kind == 1),
             2 => Change::Wear,
             3 => Change::Preview,
+            4 if slot == 0 => {
+                let tail = tokio::time::timeout(Duration::from_secs(2), channel.receive())
+                    .await
+                    .map_err(|_| INVALID)??;
+                let [raw @ .., 5, 0, 0] = tail.as_slice() else {
+                    return Err(INVALID.into());
+                };
+                let uuid = Uuid::from_slice(raw).map_err(|_| INVALID)?;
+                Change::AddPublic(AvatarId::parse(&format!("avtr_{uuid}")).ok_or(INVALID)?)
+            }
             _ => return Err(INVALID.into()),
         };
         Ok(Self {
-            grant: grant.try_into().map_err(|_| INVALID)?,
-            slot: u16::from_be_bytes([*hi, *lo]),
+            grant,
+            slot,
             change,
         })
     }
@@ -308,6 +369,12 @@ pub(super) fn valid_preview(data: &str) -> bool {
 
 pub(super) fn command(action: Action, menu: &Menu, revision: u32, grant: Grant) -> Option<Request> {
     let (slot, change) = match action {
+        Action::AddPublic {
+            value,
+            revision: rev,
+        } if menu.can_add && rev == revision => {
+            (0, Change::AddPublic(AvatarId::from_input(&value)?))
+        }
         Action::Set {
             slot,
             enabled,
@@ -347,6 +414,14 @@ pub(super) fn command(action: Action, menu: &Menu, revision: u32, grant: Grant) 
 impl Request {
     pub async fn send(&self, channel: &mut Channel) -> Result<()> {
         channel.send(&self.encode()).await?;
+        if let Change::AddPublic(id) = &self.change {
+            let uuid = Uuid::try_parse(id.as_str().strip_prefix("avtr_").ok_or(INVALID)?)
+                .map_err(|_| INVALID)?;
+            let mut tail = [0; 19];
+            tail[..16].copy_from_slice(uuid.as_bytes());
+            tail[16] = 5;
+            channel.send(&tail).await?;
+        }
         Ok(())
     }
 }

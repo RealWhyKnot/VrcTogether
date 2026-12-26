@@ -1,0 +1,313 @@
+use super::super::{
+    protocol::{Choice, Menu},
+    remember::{Access, WRONG_USER},
+};
+use super::{
+    Account, Action, Channel, Event, INVALID, Interface, Link, Packet, Pending, PublicAccess,
+    Publish, Result, Sharing, catalog, osc,
+};
+use std::{collections::HashSet, sync::Arc};
+
+const CHOOSE: &str = "Choose toggles or allow avatar changes.";
+
+impl Sharing {
+    pub(super) fn owned(&self) -> bool {
+        self.library
+            .as_ref()
+            .is_some_and(|lib| lib.avatars.iter().any(|item| !item.public))
+    }
+
+    fn choose(
+        &self,
+        ui: &Interface,
+        live: bool,
+        avatars: bool,
+        public: PublicAccess,
+    ) -> Result<()> {
+        ui.emit(Event::Choose {
+            avatar: self.snapshot.id.clone(),
+            toggles: self
+                .snapshot
+                .toggles
+                .iter()
+                .map(|(key, v)| (key.clone(), *v))
+                .collect(),
+            selected: self.selected.clone(),
+            avatars,
+            public,
+            items: self.public.items(),
+            live,
+            revision: self.revision,
+        })
+    }
+
+    fn select(
+        &mut self,
+        names: Vec<String>,
+        revision: u32,
+        avatars: bool,
+        public: PublicAccess,
+    ) -> Result<()> {
+        if revision != self.revision || names.len() > self.snapshot.toggles.len() {
+            return Err(osc::CHANGED.into());
+        }
+        let mut seen = HashSet::new();
+        if !names
+            .iter()
+            .all(|name| self.snapshot.toggles.contains_key(name) && seen.insert(name))
+        {
+            return Err(osc::CHANGED.into());
+        }
+        self.public.validate(public)?;
+        if names.is_empty() && !avatars && !public.share && !self.remembered {
+            return Err(CHOOSE.into());
+        }
+        self.selected = names;
+        Ok(())
+    }
+
+    pub(super) async fn prepare(
+        &mut self,
+        ui: &mut Interface,
+        account: Option<&Account>,
+    ) -> Result<()> {
+        self.choose(ui, false, self.owned(), self.public.access)?;
+        loop {
+            let action = ui.actions.recv().await;
+            if let Some(edit @ (Action::AddPublic { .. } | Action::RemovePublic { .. })) = action {
+                self.edit_public(ui, edit, None).await?;
+                continue;
+            }
+            if let Some(Action::Scan {
+                selection,
+                avatars,
+                public,
+                revision,
+            }) = action
+            {
+                if self.remembered
+                    || revision != self.revision
+                    || selection.len() > self.snapshot.toggles.len()
+                {
+                    ui.error(osc::CHANGED)?;
+                    continue;
+                }
+                let next = self.device.snapshot().await?;
+                self.selected = selection
+                    .into_iter()
+                    .filter(|key| {
+                        next.id == self.snapshot.id
+                            && next.toggles.contains_key(key)
+                            && self.snapshot.toggles.contains_key(key)
+                    })
+                    .collect();
+                self.snapshot = next;
+                self.revision += 1;
+                self.choose(ui, false, avatars && account.is_some(), public)?;
+                continue;
+            }
+            let Some(Action::Share {
+                selection,
+                avatars,
+                public,
+                revision,
+            }) = action
+            else {
+                return Err(INVALID.into());
+            };
+            if let Err(message) = self.select(selection, revision, avatars, public) {
+                ui.error(message)?;
+                continue;
+            }
+            self.device.check(&self.snapshot.id).await?;
+            if !avatars {
+                self.library = None;
+            } else if !self.owned() {
+                if !self.remembered {
+                    ui.emit(Event::Loading { library: true })?;
+                }
+                let library = match catalog::load(account, &self.snapshot.id).await {
+                    Ok(library) if !library.avatars.is_empty() => library,
+                    result => {
+                        self.choose(ui, false, false, public)?;
+                        ui.error(result.err().unwrap_or_else(|| catalog::EMPTY.into()))?;
+                        continue;
+                    }
+                };
+                self.library = Some(Arc::new(library));
+                self.device.check(&self.snapshot.id).await?;
+            }
+            self.public.access = public;
+            self.public.merge(&mut self.library)?;
+            return Ok(());
+        }
+    }
+
+    fn values(&self) -> Result<Vec<(String, bool)>> {
+        self.selected
+            .iter()
+            .map(|name| {
+                self.snapshot
+                    .toggles
+                    .get(name)
+                    .map(|value| (name.clone(), *value))
+                    .ok_or_else(|| osc::CHANGED.into())
+            })
+            .collect()
+    }
+
+    pub(super) async fn save(&self, ui: &Interface, first: bool) -> Result<()> {
+        let mut link = if first {
+            let mut secret = [0; 32];
+            getrandom::fill(&mut secret).map_err(|_| INVALID)?;
+            Link {
+                secret,
+                access: Some(Access::new(ui.user.clone().ok_or(WRONG_USER)?)),
+            }
+        } else {
+            ui.store.link()?.ok_or(INVALID)?.as_ref().clone()
+        };
+        link.check(ui.user.as_ref())?;
+        let access = link.access.as_mut().ok_or(INVALID)?;
+        access.public = self.public.access;
+        access.update(&self.snapshot.id, &self.selected, self.library.as_deref());
+        ui.store.save(link, &ui.permission).await
+    }
+
+    pub(super) async fn publish(
+        &mut self,
+        ui: &Interface,
+        channel: &mut Channel,
+        update: Publish,
+    ) -> Result<()> {
+        let toggles = self.values()?;
+        let current = self.library.as_ref().and_then(|library| {
+            library
+                .avatars
+                .iter()
+                .position(|avatar| avatar.id == self.snapshot.id)
+                .and_then(|slot| u16::try_from(slot).ok())
+        });
+        getrandom::fill(&mut self.grant).map_err(|_| INVALID)?;
+        let packet = if (self.library.is_some() || self.public.can_add())
+            && matches!(update, Publish::Refresh)
+        {
+            Packet::Selection {
+                grant: self.grant,
+                toggles,
+                current,
+            }
+        } else {
+            let mut menu = Menu {
+                toggles,
+                avatars: vec![],
+                current,
+                can_add: self.public.can_add(),
+                added: matches!(update, Publish::Edited { friend: true }),
+            };
+            if let Some(library) = &self.library {
+                menu.avatars = library
+                    .avatars
+                    .iter()
+                    .map(|avatar| Choice {
+                        name: avatar.name.clone(),
+                        purchased: avatar.purchased,
+                        preview: avatar.has_image(),
+                        public: avatar.public,
+                    })
+                    .collect();
+            }
+            if !menu.valid() {
+                return Err(INVALID.into());
+            }
+            if !self.remembered
+                && !menu.can_add
+                && menu.toggles.is_empty()
+                && menu.avatars.is_empty()
+            {
+                return Err(match update {
+                    Publish::Edited { .. } => "You removed the last shared avatar. Sharing ended.",
+                    _ => "No controls left to share. Sharing ended.",
+                }
+                .into());
+            }
+            Packet::Access {
+                grant: self.grant,
+                menu,
+            }
+        };
+        self.public.cancel();
+        self.previews.cancel();
+        if matches!(self.pending, Some(Pending::Toggle(..))) {
+            self.pending = None;
+        }
+        self.revision += 1;
+        if matches!(update, Publish::Edited { .. }) {
+            self.list_event(ui)?;
+        } else {
+            self.choose(ui, true, self.owned(), self.public.access)?;
+        }
+        packet.send(channel).await
+    }
+
+    pub(super) async fn update(
+        &mut self,
+        ui: &Interface,
+        channel: &mut Channel,
+        account: Option<&Account>,
+        action: Action,
+    ) -> Result<()> {
+        if matches!(
+            action,
+            Action::AddPublic { .. } | Action::RemovePublic { .. }
+        ) {
+            return self.edit_public(ui, action, Some(channel)).await;
+        }
+        let Action::Share {
+            selection,
+            avatars,
+            public,
+            revision,
+        } = action
+        else {
+            return Err(INVALID.into());
+        };
+        if revision != self.revision {
+            return ui.error(osc::CHANGED);
+        }
+        let added = if avatars && !self.owned() {
+            match catalog::connected(account, &self.snapshot.id, channel).await {
+                Ok(library) if !library.avatars.is_empty() => Some(Arc::new(library)),
+                result => return ui.error(result.err().unwrap_or_else(|| catalog::EMPTY.into())),
+            }
+        } else {
+            None
+        };
+        if let Err(message) = self.select(selection, revision, avatars, public) {
+            return ui.error(message);
+        }
+        let fresh = avatars != self.owned() || public != self.public.access;
+        if fresh {
+            self.previews.clear();
+            if !avatars || added.is_some() {
+                self.library = added;
+            }
+            self.public.access = public;
+            self.public.merge(&mut self.library)?;
+        }
+        self.device.check(&self.snapshot.id).await?;
+        if self.remembered {
+            self.save(ui, false).await?;
+        }
+        self.publish(
+            ui,
+            channel,
+            if fresh {
+                Publish::Grant
+            } else {
+                Publish::Refresh
+            },
+        )
+        .await
+    }
+}

@@ -8,6 +8,7 @@ const expressions = (() => {
   let owner = false;
   let live = false;
   let sharedAvatars = false;
+  let sharedPublic;
   let prefix = "";
   let page = 0;
   let entries = [];
@@ -37,18 +38,20 @@ const expressions = (() => {
   ];
 
   function choices() {
-    return { selection: [...selected], avatars: byId("allowAvatars").checked };
+    return { selection: [...selected], avatars: byId("allowAvatars").checked, public: publicAvatars.choices() };
   }
 
   function canApply() {
     const avatars = byId("allowAvatars").checked;
-    if (!live) return avatars || selected.size > 0;
-    return sharedAvatars !== avatars || shared.size !== selected.size ||
+    const access = publicAvatars.choices();
+    if (!live && !context.saved) return avatars || access.share || selected.size > 0;
+    return sharedPublic.share !== access.share || sharedPublic.add !== access.add ||
+      sharedAvatars !== avatars || shared.size !== selected.size ||
       [...shared].some(name => !selected.has(name));
   }
 
   function endsSession() {
-    return owner && live && !context.saved && !selected.size && !byId("allowAvatars").checked;
+    return owner && live && !context.saved && !selected.size && !byId("allowAvatars").checked && !publicAvatars.choices().share;
   }
 
   function bulkControls() {
@@ -107,12 +110,15 @@ const expressions = (() => {
     text("toggleCount", owner ? selected.size + " of " + count :
       count ? toggles.reduce((sum, [, on]) => sum + Number(on), 0) + " on" : "");
     byId("allowAvatars").disabled = pending || (!sharedAvatars && !context.account);
-    byId("scan").disabled = pending;
+    if (owner) publicAvatars.controls(pending);
+    const editingList = owner && publicAvatars.busy();
+    byId("scan").disabled = pending || editingList;
     const end = endsSession();
-    byId("share").querySelector("use").setAttribute("href", end ? "#glyph-link-2-off" : "#glyph-link-2");
-    text("shareText", end ? "Stop sharing" : pending && !sharedAvatars && byId("allowAvatars").checked ?
-      "Loading avatars…" : live ? "Apply changes" : "Create invite");
-    byId("share").disabled = pending || !canApply();
+    const add = owner && publicAvatars.needsAvatar();
+    byId("share").querySelector("use").setAttribute("href", add ? "#glyph-plus" : end ? "#glyph-link-2-off" : "#glyph-link-2");
+    text("shareText", add ? "Add a public avatar" : end ? "Stop sharing" : pending && !sharedAvatars && byId("allowAvatars").checked ?
+      "Loading avatars…" : live ? "Apply changes" : context.saved ? "Save changes" : "Create invite");
+    byId("share").disabled = pending || (editingList && (!live || add)) || (!add && !canApply());
     for (const item of pageItems) {
       if (item.folder) {
         item.wedge.disabled = item.row.disabled = !!batch;
@@ -297,6 +303,8 @@ const expressions = (() => {
     owner = isOwner;
     live = !!data.live;
     sharedAvatars = !!data.avatars && owner;
+    sharedPublic = data.public || { share: false, add: false };
+    if (owner) publicAvatars.set(data);
     pending = sending = false;
     toggles = data.toggles;
     shared = new Set(data.selected);
@@ -308,9 +316,10 @@ const expressions = (() => {
     visible("shareBar", owner);
     text("listTitle", owner ? "Share toggles" : "Toggles");
     byId("toggleFilter").parentElement.hidden = !toggles.length;
-    visible("scan", owner && !live);
+    visible("scan", owner && !live && !context.saved);
     visible("signIn", owner && context.verified && !context.account && (!live || context.saved));
-    text("signIn", sharedAvatars ? "Sign in to refresh avatars" : "Sign in to share avatars");
+    text("signIn", sharedPublic.share ? "Sign in to use public avatars" :
+      sharedAvatars ? "Sign in to refresh avatars" : "Sign in to share avatars");
     text("avatarHint", !context.verified ? "Sign in inside VRChat first" :
       sharedAvatars && !context.account ? "Saved uploads and purchases" :
       live && !context.saved && !context.account ? "Sign in before creating an invite" : "All uploads and purchases");
@@ -352,7 +361,7 @@ const expressions = (() => {
   });
 
   return {
-    open, choices, endsSession,
+    open, choices, endsSession, refresh: updateControls,
     saving(value) { pending = value; updateControls(); },
     busy(value) {
       sending = value;
