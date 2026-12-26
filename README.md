@@ -37,14 +37,14 @@ You can also [build from source](#build-from-source).
 | Redirect Go Home | When you press Go Home in VRChat and your normal home finishes loading, VRC Together sends the shared home link to VRChat so you can confirm the move. |
 | Party roster | Save up to 24 friends by profile link or `usr_` ID and check who is active for the current session. |
 | Open party invites | Watches VRChat's log for incoming invites from anyone checked on your party board and opens them in VRChat automatically. |
-| [Avatar controls](docs/setup.md#share-avatar-controls) | Choose which OSC toggles a friend can use. Once you sign in, you can also let them switch between your uploads and purchases. |
+| [Avatar controls](docs/setup.md#share-avatar-controls) | Pick the OSC toggles your friend can use. Sign in if you’d like them to switch between your uploads, purchases or a list of public avatars. |
 | Steam launch options | Optional setting that backs up Steam's `localconfig.vdf` and points VRChat's launch link at your shared home once Steam and games are idle. |
 
 ## Get started
 
 1. Open VRChat and join the instance you want to share.
 2. In VRC Together, select **Set home**, choose **Use current instance** (or paste a VRChat launch link), give it a name, and save.
-3. Select the copy button next to your home to send the link privately to your friends so they can save the same instance. Each account still needs access to the instance.
+3. Click **Copy link** beside your home and send the link privately. To share the room you’re in without saving it as home, use the copy button beside the world name. Your friends still need access to the instance.
 4. Select **Add friends** to set up your party board. If you're signed in, you can search your VRChat friends list (friends currently in VRChat show up first). Otherwise paste a profile link or `usr_` ID manually.
 5. Check the friends you want in tonight's party. Turn on **Open party invites** if you want incoming invites from active party members to open as they arrive.
 
@@ -61,6 +61,8 @@ Turning on **Invite on world change** invites your active party automatically wh
 Your VRChat session stays in RAM only. Signing out or quitting from the tray ends the session and clears the loaded friends list.
 
 ## Settings and updates
+
+Open **Settings** and choose **Features** to turn Party, Shared home or Avatar controls on or off. You’ll keep your party list, home and saved connection.
 
 Open the gear icon for startup, Steam launch options, imports, and updates.
 
