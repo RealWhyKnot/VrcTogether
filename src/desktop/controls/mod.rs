@@ -89,9 +89,12 @@ pub(crate) struct Context {
 }
 
 #[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
 struct AccessSummary {
     toggles: usize,
+    all_toggles: bool,
     avatars: usize,
+    owned: bool,
     public: protocol::PublicAccess,
 }
 
@@ -126,7 +129,9 @@ impl Inner {
                     self.endpoint.is_some() && link.check(self.user.as_ref()).is_ok(),
                     Some(AccessSummary {
                         toggles: access.toggle_count(),
+                        all_toggles: access.all_toggles,
                         avatars: access.avatars.len(),
+                        owned: access.allows_owned(),
                         public: access.public,
                     }),
                 ),

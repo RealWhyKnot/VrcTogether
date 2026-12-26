@@ -7,6 +7,7 @@ const expressions = (() => {
   let shared = new Set();
   let owner = false;
   let live = false;
+  let sharedAllToggles = false;
   let sharedAvatars = false;
   let sharedPublic;
   let prefix = "";
@@ -38,20 +39,27 @@ const expressions = (() => {
   ];
 
   function choices() {
-    return { selection: [...selected], avatars: byId("allowAvatars").checked, public: publicAvatars.choices() };
+    return {
+      selection: [...selected],
+      allToggles: byId("allowAllToggles").checked,
+      avatars: byId("allowAvatars").checked,
+      public: publicAvatars.choices()
+    };
   }
 
   function canApply() {
+    const allToggles = byId("allowAllToggles").checked;
     const avatars = byId("allowAvatars").checked;
     const access = publicAvatars.choices();
     if (!live && !context.saved) return avatars || access.share || selected.size > 0;
-    return sharedPublic.share !== access.share || sharedPublic.add !== access.add ||
-      sharedAvatars !== avatars || shared.size !== selected.size ||
+    return sharedAllToggles !== allToggles || sharedPublic.share !== access.share ||
+      sharedPublic.add !== access.add || sharedAvatars !== avatars || shared.size !== selected.size ||
       [...shared].some(name => !selected.has(name));
   }
 
   function endsSession() {
-    return owner && live && !context.saved && !selected.size && !byId("allowAvatars").checked && !publicAvatars.choices().share;
+    return owner && live && !context.saved &&
+      !selected.size && !byId("allowAvatars").checked && !publicAvatars.choices().share;
   }
 
   function bulkControls() {
@@ -109,6 +117,7 @@ const expressions = (() => {
     const count = toggles.length;
     text("toggleCount", owner ? selected.size + " of " + count :
       count ? toggles.reduce((sum, [, on]) => sum + Number(on), 0) + " on" : "");
+    byId("allowAllToggles").disabled = pending;
     byId("allowAvatars").disabled = pending || (!sharedAvatars && !context.account);
     if (owner) publicAvatars.controls(pending);
     const editingList = owner && publicAvatars.busy();
@@ -141,8 +150,12 @@ const expressions = (() => {
     const [name, value] = toggles[slot];
     if (pending || sending || batch) return updateControls();
     if (owner) {
-      if (selected.has(name)) selected.delete(name);
-      else selected.add(name);
+      if (selected.has(name)) {
+        selected.delete(name);
+        byId("allowAllToggles").checked = false;
+      } else {
+        selected.add(name);
+      }
       updateControls();
     } else {
       change({ kind: "set", slot, enabled: !value });
@@ -302,15 +315,17 @@ const expressions = (() => {
     endBatch();
     owner = isOwner;
     live = !!data.live;
+    sharedAllToggles = !!data.allToggles && owner;
     sharedAvatars = !!data.avatars && owner;
     sharedPublic = data.public || { share: false, add: false };
     if (owner) publicAvatars.set(data);
     pending = sending = false;
     toggles = data.toggles;
-    shared = new Set(data.selected);
+    shared = new Set(sharedAllToggles ? toggles.map(([name]) => name) : data.selected);
     selected = new Set(shared);
     prefix = "";
     byId("toggleFilter").value = "";
+    byId("allowAllToggles").checked = sharedAllToggles;
     byId("allowAvatars").checked = sharedAvatars;
     visible("access", owner);
     visible("shareBar", owner);
@@ -340,10 +355,17 @@ const expressions = (() => {
   byId("toggleFilter").addEventListener("input", () => collect());
   byId("all").addEventListener("change", () => {
     const checked = byId("all").checked;
+    if (!checked) byId("allowAllToggles").checked = false;
     for (const slot of scope) {
       const [name] = toggles[slot];
       if (checked) selected.add(name);
       else selected.delete(name);
+    }
+    updateControls();
+  });
+  byId("allowAllToggles").addEventListener("change", () => {
+    if (byId("allowAllToggles").checked) {
+      for (const [name] of toggles) selected.add(name);
     }
     updateControls();
   });

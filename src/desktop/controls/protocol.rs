@@ -68,6 +68,8 @@ impl Revocation {
 pub(crate) enum Action {
     Scan {
         selection: Vec<String>,
+        #[serde(default, rename = "allToggles")]
+        all_toggles: bool,
         avatars: bool,
         #[serde(default)]
         public: PublicAccess,
@@ -75,6 +77,8 @@ pub(crate) enum Action {
     },
     Share {
         selection: Vec<String>,
+        #[serde(default, rename = "allToggles")]
+        all_toggles: bool,
         avatars: bool,
         #[serde(default)]
         public: PublicAccess,
@@ -213,6 +217,8 @@ pub(super) enum Event {
         avatar: AvatarId,
         toggles: Vec<(String, bool)>,
         selected: Vec<String>,
+        #[serde(rename = "allToggles")]
+        all_toggles: bool,
         avatars: bool,
         public: PublicAccess,
         items: Vec<PublicItem>,

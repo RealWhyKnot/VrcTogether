@@ -57,7 +57,7 @@ pub(super) async fn restore(
     channel: &mut Channel,
 ) -> Result<Option<Arc<Library>>> {
     let access = link.access.as_ref().ok_or(INVALID)?;
-    if access.avatars.is_empty() {
+    if !access.allows_owned() {
         return Ok(None);
     }
     let library = if let Some((_, user)) = account {
@@ -65,12 +65,16 @@ pub(super) async fn restore(
             return Err(WRONG_USER.into());
         }
         let library = connected(account, current, channel).await?;
-        if access.avatars != library.avatars {
+        if !access.owned || access.avatars != library.avatars {
             let mut refreshed = link.clone();
-            refreshed.access.as_mut().ok_or(INVALID)?.avatars = library.avatars.clone();
+            let saved = refreshed.access.as_mut().ok_or(INVALID)?;
+            saved.owned = true;
+            saved.avatars = library.avatars.clone();
             ui.store.save(refreshed, &ui.permission).await?;
         }
         library
+    } else if access.avatars.is_empty() {
+        return Ok(None);
     } else {
         let public = agent.and_then(|agent| Api::new(ORIGIN, &agent).ok());
         Library::from_avatars(access.avatars.clone(), public).map_err(Failure::message)?

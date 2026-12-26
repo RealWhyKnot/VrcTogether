@@ -38,6 +38,8 @@ struct Sharing {
     device: Device,
     snapshot: Snapshot,
     selected: Vec<String>,
+    all_toggles: bool,
+    owned_enabled: bool,
     library: Option<Arc<Library>>,
     public: Roster,
     grant: Grant,
@@ -59,6 +61,8 @@ impl Sharing {
             device,
             snapshot,
             selected: vec![],
+            all_toggles: false,
+            owned_enabled: false,
             library: None,
             public: Roster::open(ui, account).await,
             grant: [0; 16],
@@ -291,6 +295,7 @@ impl Sharing {
             if switched_avatar
                 && self.library.is_none()
                 && !self.public.can_add()
+                && !self.all_toggles
                 && !self.remembered
             {
                 return Err(osc::CHANGED.into());
@@ -300,7 +305,9 @@ impl Sharing {
                 Some(Pending::Avatar(..)) => Some(Feedback::Unchanged),
                 _ => None,
             };
-            if self.remembered {
+            if self.all_toggles {
+                self.selected = next.toggles.keys().cloned().collect();
+            } else if self.remembered {
                 let link = ui.store.link()?.ok_or(INVALID)?;
                 self.selected = link.access.as_ref().ok_or(INVALID)?.selection(&next);
             } else if switched_avatar {
@@ -450,6 +457,8 @@ pub(super) async fn edit(
     link.check(ui.user.as_ref())?;
     let mut sharing = Sharing::open(endpoint, ui, account.as_ref()).await?;
     sharing.remembered = true;
+    sharing.all_toggles = access.all_toggles;
+    sharing.owned_enabled = access.allows_owned();
     sharing.selected = access.selection(&sharing.snapshot);
     sharing.public.access = access.public;
     if !access.avatars.is_empty() {
@@ -473,6 +482,8 @@ pub(super) async fn resume(
     link.check(ui.user.as_ref())?;
     let mut channel = Invite::resume(relay, link.secret, true).await?;
     let mut sharing = Sharing::open(endpoint, ui, account.as_ref()).await?;
+    sharing.all_toggles = access.all_toggles;
+    sharing.owned_enabled = access.allows_owned();
     sharing.selected = access.selection(&sharing.snapshot);
     sharing.remembered = true;
     sharing.library = catalog::restore(

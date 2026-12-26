@@ -32,9 +32,13 @@ pub(super) const WRONG_USER: &str = "Open VRChat with the account that shared th
 #[serde(deny_unknown_fields)]
 pub(super) struct Access {
     pub user: UserId,
+    #[serde(default)]
+    pub owned: bool,
     pub avatars: Vec<Avatar>,
     #[serde(default)]
     pub public: PublicAccess,
+    #[serde(default)]
+    pub all_toggles: bool,
     toggles: BTreeMap<AvatarId, Vec<String>>,
 }
 
@@ -42,17 +46,31 @@ impl Access {
     pub fn new(user: UserId) -> Self {
         Self {
             user,
+            owned: false,
             avatars: Vec::new(),
             public: PublicAccess::default(),
+            all_toggles: false,
             toggles: BTreeMap::new(),
         }
     }
 
+    pub fn allows_owned(&self) -> bool {
+        self.owned || !self.avatars.is_empty()
+    }
+
     pub fn update(&mut self, id: &AvatarId, names: &[String], library: Option<&Library>) {
-        self.avatars = library.map_or_else(Vec::new, |l| {
-            l.avatars.iter().filter(|a| !a.public).cloned().collect()
-        });
-        if names.is_empty() {
+        if self.owned {
+            if let Some(lib) = library {
+                let cached: Vec<Avatar> =
+                    lib.avatars.iter().filter(|a| !a.public).cloned().collect();
+                if !cached.is_empty() {
+                    self.avatars = cached;
+                }
+            }
+        } else {
+            self.avatars.clear();
+        }
+        if self.all_toggles || names.is_empty() {
             self.toggles.remove(id);
         } else {
             self.toggles.insert(id.clone(), names.to_vec());
@@ -60,6 +78,9 @@ impl Access {
     }
 
     pub fn selection(&self, snapshot: &Snapshot) -> Vec<String> {
+        if self.all_toggles {
+            return snapshot.toggles.keys().cloned().collect();
+        }
         self.toggles
             .get(&snapshot.id)
             .into_iter()

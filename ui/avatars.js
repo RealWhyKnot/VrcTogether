@@ -122,8 +122,8 @@ function savedScreen() {
   text("accessTitle", invalid ? "Saved on this PC" : context.saved === "owner" ? "Friend access" : "Friend’s avatar");
   const access = context.access;
   const scope = invalid ? ["This link can’t reconnect."] : access ?
-    [access.toggles === 1 ? "1 saved toggle" : access.toggles + " saved toggles",
-      access.avatars ? "Owned avatars on" : "Owned avatars off",
+    [access.allToggles ? "All toggles on any avatar" : access.toggles === 1 ? "1 saved toggle" : access.toggles + " saved toggles",
+      (access.owned || access.avatars) ? "Owned avatars on" : "Owned avatars off",
       access.public?.add ? "Can add public avatars" : access.public?.share ? "Public avatars on" : ""] :
     ["Your friend chooses which controls to share."];
   byId("savedScope").replaceChildren(...scope.filter(Boolean).map(value => element("li", "", value)));
@@ -171,8 +171,8 @@ function retrySaved() {
 
 function ownerDraft() {
   if (role !== "owner" || active || !editingAvatar || context.saved) return;
-  const { selection, avatars, public: access } = expressions.choices();
-  return { avatar: editingAvatar, selected: new Set(selection), avatars, access };
+  const { selection, allToggles, avatars, public: access } = expressions.choices();
+  return { avatar: editingAvatar, selected: new Set(selection), allToggles, avatars, access };
 }
 
 function changed(next) {
@@ -344,9 +344,10 @@ function confirmFriend(data) {
   if (!data.owner) text("grant", data.remember ? "Reconnect if your friend allows it." : "Access lasts up to one hour.");
   byId("approve").disabled = false;
   if (data.owner) {
-    const { selection, avatars, public: access } = expressions.choices();
+    const { selection, allToggles, avatars, public: access } = expressions.choices();
     const grants = [];
-    if (selection.length) grants.push(selection.length + (selection.length === 1 ? " toggle" : " toggles"));
+    if (allToggles) grants.push("All toggles on any avatar");
+    else if (selection.length) grants.push(selection.length + (selection.length === 1 ? " toggle" : " toggles"));
     if (avatars) grants.push("Owned avatars");
     if (access.share) grants.push(access.add ? "Switch and add public avatars" : "Switch between listed public avatars");
     text("grant", grants.join("\n"));
@@ -385,12 +386,14 @@ function receive(data) {
       number = undefined;
       text("digits", "");
       text("grant", "");
-      const changedAvatar = active && editingAvatar !== data.avatar && !data.selected.length;
+      const changedAvatar = active && editingAvatar !== data.avatar && !data.selected.length && !data.allToggles;
       active = data.live;
       revision = data.revision;
       const restored = restoreDraft && !data.live && restoreDraft.avatar === data.avatar;
       if (restored) {
-        data.selected = data.toggles.map(([name]) => name).filter(name => restoreDraft.selected.has(name));
+        data.allToggles = !!restoreDraft.allToggles;
+        data.selected = data.allToggles ? data.toggles.map(([name]) => name) :
+          data.toggles.map(([name]) => name).filter(name => restoreDraft.selected.has(name));
         data.avatars = restoreDraft.avatars && !!context.account;
         if (context.account) data.public = restoreDraft.access;
       }

@@ -110,8 +110,8 @@
   overflow-y: auto;
 }
 .panel > :not(.toggle-rows) { flex: none; }
-.access { padding-bottom: var(--gap); border-bottom: 2px solid var(--rule); }
-.access h2 { color: var(--accent); margin-bottom: 8px; }
+.access { display: flex; flex-direction: column; gap: 4px; padding-bottom: var(--gap); border-bottom: 2px solid var(--rule); }
+.access h2 { color: var(--accent); margin-bottom: 4px; }
 .access small { margin-top: 2px; }
 #signIn { margin-top: 4px; }
 #toggleHeader, #selectAll { justify-content: space-between; }
