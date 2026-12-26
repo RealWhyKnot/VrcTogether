@@ -5,6 +5,7 @@ pub mod config;
 pub mod feed;
 pub mod links;
 pub mod net;
+pub mod osc;
 pub mod pipe;
 pub mod session;
 pub mod tail;

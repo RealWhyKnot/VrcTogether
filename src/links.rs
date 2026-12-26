@@ -66,6 +66,28 @@ impl TryFrom<String> for UserId {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(try_from = "String")]
+pub struct AvatarId(String);
+
+impl AvatarId {
+    pub fn parse(value: &str) -> Option<Self> {
+        valid_id(value, "avtr_").then(|| Self(value.to_ascii_lowercase()))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl TryFrom<String> for AvatarId {
+    type Error = &'static str;
+
+    fn try_from(value: String) -> Result<Self, Self::Error> {
+        Self::parse(&value).ok_or("Invalid avatar ID.")
+    }
+}
+
 fn token(value: &str) -> bool {
     !value.is_empty()
         && value

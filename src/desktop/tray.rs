@@ -4,7 +4,7 @@ use super::{
     view::View,
 };
 use tauri::{
-    AppHandle, Wry,
+    AppHandle, Manager, Wry,
     image::Image,
     menu::{CheckMenuItem, MenuBuilder, MenuItem},
     tray::{MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent},
@@ -13,6 +13,7 @@ use tauri::{
 pub struct Tray {
     icon: TrayIcon,
     invite: MenuItem<Wry>,
+    stop_controls: MenuItem<Wry>,
     auto: CheckMenuItem<Wry>,
     incoming: CheckMenuItem<Wry>,
     redirect: CheckMenuItem<Wry>,
@@ -64,6 +65,13 @@ impl Tray {
             CheckMenuItem::with_id(app, id, text, false, false, None::<&str>)
         };
         let invite = MenuItem::with_id(app, "invite", "Invite party", false, None::<&str>)?;
+        let stop_controls = MenuItem::with_id(
+            app,
+            "stop-controls",
+            "End avatar session",
+            false,
+            None::<&str>,
+        )?;
         let auto = check("auto", "Invite on world change")?;
         let incoming = check("incoming", "Open party invites")?;
         let redirect = check("redirect", "Redirect Go Home")?;
@@ -79,6 +87,8 @@ impl Tray {
             .item(&open)
             .item(&redirect)
             .separator()
+            .text("avatars", "Avatar controls")
+            .item(&stop_controls)
             .item(&show_on_launch)
             .text("quit", "Quit")
             .build()?;
@@ -109,6 +119,14 @@ impl Tray {
                         platform::show(app, true);
                         return;
                     }
+                    "avatars" => {
+                        super::controls::open_window(app, true);
+                        return;
+                    }
+                    "stop-controls" => {
+                        app.state::<super::controls::Controls>().stop(app);
+                        return;
+                    }
                     "invite" => Command::Invite { id: None },
                     "auto" => toggle(Flag::AutoInvite),
                     "incoming" => toggle(Flag::OpenInvites),
@@ -127,6 +145,7 @@ impl Tray {
         Ok(Self {
             icon,
             invite,
+            stop_controls,
             auto,
             incoming,
             redirect,
@@ -144,6 +163,7 @@ impl Tray {
             self.invite.set_text(&label)?;
             self.invite_label = label;
         }
+        self.stop_controls.set_enabled(v.controls_active)?;
         self.invite.set_enabled(v.can_invite)?;
         self.auto.set_enabled(v.can_auto)?;
         self.auto.set_checked(v.auto_invite)?;

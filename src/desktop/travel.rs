@@ -404,9 +404,10 @@ impl Controller {
                 return false;
             }
         };
+        self.log_pending = batch.more;
         if batch.reset {
             self.cancel_travel();
-            self.session.reset_room();
+            self.session.reset_log();
             self.log("INFO", "Attached to a VRChat log.");
         }
         let now = self.started.elapsed();

@@ -1,6 +1,5 @@
 "use strict";
 
-const byId = id => document.getElementById(id);
 const switches = ["autoInvite", "openInvites", "redirectHome", "showOnLaunch", "startWithWindows", "autoUpdates"];
 const busy = new Set();
 let state;
@@ -12,20 +11,9 @@ let suggestedName = "";
 let pastedLink = "";
 let dialogSession = 0;
 
-function text(id, message) {
-  const el = byId(id);
-  const value = message || "";
-  if (el.textContent !== value) el.textContent = value;
-  if (el.classList.contains("clip")) el.title = value;
-}
-
 function notice(id, value) {
   text(id, value?.text);
   byId(id).classList.toggle("error", !!value?.error);
-}
-
-function visible(id, show) {
-  byId(id).hidden = !show;
 }
 
 function showDialog(id) {
@@ -88,6 +76,8 @@ function render(next) {
   const u = next.update;
   text("version", u.ready ? "Update " + u.ready : "Version " + u.version);
   byId("version").title = "Installed version " + u.version;
+  byId("avatars").classList.toggle("connected", !!next.controlsActive);
+  labelButton(byId("avatars"), next.controlsActive ? "Avatar controls, active" : "Avatar controls");
   visible("updateShortcut", !!u.ready);
   visible("checkUpdate", u.available);
   visible("updateOption", u.available);
@@ -232,10 +222,6 @@ function confirmRemoval(id, returnTo) {
     { kind: "removeFriend", id }, returnTo, member?.name);
 }
 
-function click(id, fn) {
-  byId(id).addEventListener("click", fn);
-}
-
 for (const id of ["value", "nickname", "manualValue", "manualName", "loginUser", "loginPass", "twoFactorCode"]) {
   byId(id).addEventListener("input", event => {
     const input = event.target;
@@ -253,6 +239,19 @@ for (const id of ["value", "nickname", "manualValue", "manualName", "loginUser",
 
 setupParty();
 setupLogin();
+click("avatars", async () => {
+  const button = byId("avatars");
+  if (button.disabled) return;
+  button.disabled = true;
+  text("error", "");
+  try {
+    await window.__TAURI__.core.invoke("open_controls");
+  } catch {
+    text("error", "Couldn’t open Avatar controls. Try again.");
+  } finally {
+    button.disabled = false;
+  }
+});
 click("settings", () => settings(true));
 click("back", () => settings(false));
 click("editHome", editHome);
@@ -405,6 +404,10 @@ document.addEventListener("keydown", event => {
 async function start() {
   const { core, event } = window.__TAURI__;
   await event.listen("state", event => render(event.payload));
+  await event.listen("avatar-sign-in", () => {
+    if (state?.account) settings(true);
+    else if (state && !document.querySelector("dialog[open]")) login();
+  });
   const snapshot = await core.invoke("dispatch", { action: { kind: "snapshot" } });
   if (!state) render(snapshot);
 }

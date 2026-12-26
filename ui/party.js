@@ -25,11 +25,6 @@ const statuses = {
   yourself: "You"
 };
 
-function labelButton(button, label) {
-  button.title = label;
-  button.setAttribute("aria-label", label);
-}
-
 function updateRows(list, template, items, update) {
   const existing = new Map(Array.from(list.children, row => [row.dataset.id, row]));
   let position = list.firstElementChild;

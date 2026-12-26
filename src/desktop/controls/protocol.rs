@@ -1,0 +1,352 @@
+use super::{remember::Store, transport::Channel};
+use base64::{Engine, engine::general_purpose::STANDARD};
+use image::{ImageFormat, ImageReader};
+use serde::{Deserialize, Serialize};
+use std::{
+    collections::HashSet,
+    io::Cursor,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
+use tokio::{
+    sync::mpsc,
+    time::{Instant, MissedTickBehavior, interval_at},
+};
+use vrctogether::{
+    config::is_unsafe_text_char,
+    links::{AvatarId, UserId},
+    osc::valid_toggle,
+};
+
+pub(super) type Result<Value> = std::result::Result<Value, String>;
+pub(super) const INVALID: &str = "The controls changed. Connect again.";
+pub(super) const CONFIRM_LIMIT: Duration = Duration::from_secs(120);
+pub(super) const DURATION: Duration = Duration::from_secs(3600);
+pub(super) type Grant = [u8; 16];
+
+#[derive(Clone, Default)]
+pub(super) struct Revocation(Arc<Mutex<bool>>);
+
+impl Revocation {
+    pub fn stop(&self) {
+        if let Ok(mut revoked) = self.0.lock() {
+            *revoked = true;
+        }
+    }
+
+    pub fn apply(
+        &self,
+        write: impl FnOnce() -> std::result::Result<(), &'static str>,
+    ) -> Result<()> {
+        let revoked = self.0.lock().map_err(|_| INVALID)?;
+        if *revoked {
+            return Err(INVALID.into());
+        }
+        write()?;
+        drop(revoked);
+        Ok(())
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) enum Action {
+    Scan {
+        selection: Vec<String>,
+        avatars: bool,
+        revision: u32,
+    },
+    Share {
+        selection: Vec<String>,
+        avatars: bool,
+        revision: u32,
+    },
+    Approve {
+        number: String,
+        remember: bool,
+    },
+    Set {
+        slot: u16,
+        enabled: bool,
+        revision: u32,
+    },
+    Wear {
+        slot: u16,
+        revision: u32,
+    },
+    Preview {
+        slot: u16,
+        revision: u32,
+    },
+}
+
+#[derive(Serialize, Deserialize, Clone)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Choice {
+    pub name: String,
+    pub purchased: bool,
+    pub preview: bool,
+}
+
+#[derive(Serialize, Deserialize, Clone)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Menu {
+    pub toggles: Vec<(String, bool)>,
+    pub avatars: Vec<Choice>,
+    pub current: Option<u16>,
+}
+
+impl Menu {
+    pub fn valid_selection(&self) -> bool {
+        let mut seen = HashSet::new();
+        self.toggles.len() <= 8192
+            && self
+                .current
+                .is_none_or(|i| usize::from(i) < self.avatars.len())
+            && self
+                .toggles
+                .iter()
+                .all(|(name, _)| valid_toggle(name) && seen.insert(name))
+    }
+
+    pub fn valid(&self) -> bool {
+        self.valid_selection()
+            && self.avatars.len() <= 8192
+            && self.avatars.iter().all(|item| {
+                !item.name.trim().is_empty()
+                    && item.name.len() <= 400
+                    && !item.name.chars().any(is_unsafe_text_char)
+            })
+    }
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy)]
+#[serde(rename_all = "camelCase")]
+pub(super) enum Feedback {
+    Updated,
+    Changing,
+    Unchanged,
+    Wait,
+    Switched,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
+pub(super) enum Packet {
+    Remember {
+        secret: [u8; 32],
+    },
+    Access {
+        grant: Grant,
+        menu: Menu,
+    },
+    Selection {
+        grant: Grant,
+        toggles: Vec<(String, bool)>,
+        current: Option<u16>,
+    },
+    Values {
+        values: Vec<bool>,
+    },
+    Feedback {
+        result: Feedback,
+    },
+    Image {
+        slot: u16,
+        jpeg: String,
+    },
+}
+
+impl Packet {
+    pub async fn send(self, channel: &mut Channel) -> Result<()> {
+        let data = serde_json::to_vec(&self).map_err(|_| INVALID)?;
+        channel.publish(&data).await?;
+        Ok(())
+    }
+}
+
+#[derive(Serialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub(super) enum Event {
+    Choose {
+        avatar: AvatarId,
+        toggles: Vec<(String, bool)>,
+        selected: Vec<String>,
+        avatars: bool,
+        live: bool,
+        revision: u32,
+    },
+    Loading {
+        library: bool,
+    },
+    Invite {
+        code: String,
+    },
+    Confirm {
+        number: String,
+        owner: bool,
+        remember: bool,
+    },
+    Remembered,
+    Control {
+        menu: Menu,
+        revision: u32,
+    },
+    Selection {
+        toggles: Vec<(String, bool)>,
+        current: Option<u16>,
+        revision: u32,
+    },
+    Values {
+        values: Vec<bool>,
+    },
+    Feedback {
+        result: Feedback,
+    },
+    Image {
+        slot: u16,
+        jpeg: String,
+        revision: u32,
+    },
+    Error {
+        message: String,
+    },
+    End {
+        message: String,
+    },
+}
+
+pub(super) struct Interface {
+    pub actions: mpsc::Receiver<Action>,
+    pub events: mpsc::Sender<Event>,
+    pub permission: Revocation,
+    pub store: Store,
+    pub user: Option<UserId>,
+}
+
+impl Interface {
+    pub fn emit(&self, event: Event) -> Result<()> {
+        self.events
+            .try_send(event)
+            .map_err(|_| "Reopen Avatar controls.".into())
+    }
+
+    pub fn error(&self, message: impl Into<String>) -> Result<()> {
+        self.emit(Event::Error {
+            message: message.into(),
+        })
+    }
+}
+
+pub(super) enum Change {
+    Set(bool),
+    Wear,
+    Preview,
+}
+
+pub(super) struct Request {
+    pub grant: Grant,
+    pub slot: u16,
+    pub change: Change,
+}
+
+impl Request {
+    fn encode(&self) -> [u8; 19] {
+        let mut bytes = [0; 19];
+        bytes[..16].copy_from_slice(&self.grant);
+        bytes[16] = match self.change {
+            Change::Set(enabled) => u8::from(enabled),
+            Change::Wear => 2,
+            Change::Preview => 3,
+        };
+        bytes[17..].copy_from_slice(&self.slot.to_be_bytes());
+        bytes
+    }
+
+    pub fn parse(bytes: &[u8]) -> Result<Self> {
+        let [grant @ .., kind, hi, lo] = bytes else {
+            return Err(INVALID.into());
+        };
+        let change = match kind {
+            0 | 1 => Change::Set(*kind == 1),
+            2 => Change::Wear,
+            3 => Change::Preview,
+            _ => return Err(INVALID.into()),
+        };
+        Ok(Self {
+            grant: grant.try_into().map_err(|_| INVALID)?,
+            slot: u16::from_be_bytes([*hi, *lo]),
+            change,
+        })
+    }
+}
+
+pub(super) fn heartbeat() -> tokio::time::Interval {
+    let period = Duration::from_secs(8);
+    let mut timer = interval_at(Instant::now() + period, period);
+    timer.set_missed_tick_behavior(MissedTickBehavior::Skip);
+    timer
+}
+
+pub(super) fn jpeg(data: &[u8]) -> String {
+    STANDARD.encode(data)
+}
+
+pub(super) fn valid_preview(data: &str) -> bool {
+    data.is_empty()
+        || (data.len() <= 175_000
+            && STANDARD.decode(data).is_ok_and(|bytes| {
+                bytes.len() <= 128 * 1024
+                    && bytes.ends_with(&[0xff, 0xd9])
+                    && matches!(
+                        ImageReader::with_format(Cursor::new(bytes), ImageFormat::Jpeg)
+                            .into_dimensions(),
+                        Ok((1..=384, 1..=288))
+                    )
+            }))
+}
+
+pub(super) fn command(action: Action, menu: &Menu, revision: u32, grant: Grant) -> Option<Request> {
+    let (slot, change) = match action {
+        Action::Set {
+            slot,
+            enabled,
+            revision: rev,
+        } if rev == revision && usize::from(slot) < menu.toggles.len() => {
+            (slot, Change::Set(enabled))
+        }
+        Action::Wear {
+            slot,
+            revision: rev,
+        } if rev == revision
+            && usize::from(slot) < menu.avatars.len()
+            && Some(slot) != menu.current =>
+        {
+            (slot, Change::Wear)
+        }
+        Action::Preview {
+            slot,
+            revision: rev,
+        } if rev == revision
+            && menu
+                .avatars
+                .get(usize::from(slot))
+                .is_some_and(|item| item.preview) =>
+        {
+            (slot, Change::Preview)
+        }
+        _ => return None,
+    };
+    Some(Request {
+        grant,
+        slot,
+        change,
+    })
+}
+
+impl Request {
+    pub async fn send(&self, channel: &mut Channel) -> Result<()> {
+        channel.send(&self.encode()).await?;
+        Ok(())
+    }
+}

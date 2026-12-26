@@ -1,6 +1,8 @@
 mod auth;
+mod avatars;
 
 pub use auth::{Approval, Device, LoginOutcome, TwoFactorMethod};
+pub use avatars::{Avatar, Library};
 
 use crate::{
     config::{is_unsafe_text_char, sanitize_text},
@@ -15,7 +17,11 @@ use reqwest::{
     redirect::Policy,
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
-use std::{collections::BTreeSet, sync::Arc, time::Duration};
+use std::{
+    collections::BTreeSet,
+    sync::{Arc, Mutex},
+    time::{Duration, Instant},
+};
 use tokio::time::sleep;
 use url::Url;
 
@@ -96,6 +102,8 @@ pub struct Api {
     pub(super) client: Client,
     origin: Url,
     jar: Arc<Jar>,
+    agent: String,
+    next_avatar_request: Arc<Mutex<Option<Instant>>>,
 }
 
 impl Api {
@@ -127,6 +135,8 @@ impl Api {
             client,
             origin,
             jar,
+            agent: agent.to_owned(),
+            next_avatar_request: Arc::default(),
         })
     }
 

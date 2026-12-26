@@ -1,6 +1,7 @@
 use crate::{
     config::{Friend, Settings, sanitize_text},
     links::{Launch, UserId},
+    osc::Discovery,
 };
 use std::{
     collections::{BTreeSet, VecDeque},
@@ -31,6 +32,8 @@ pub struct Session {
     pub players: BTreeSet<UserId>,
     pub room_generation: u64,
     pub local_user: Option<UserId>,
+    pub osc: Discovery,
+    verified: bool,
     next_name: Option<String>,
     going_home: Option<Duration>,
     last_home: Option<Duration>,
@@ -112,6 +115,28 @@ fn notification(line: &str) -> Option<(UserId, UserId, Uuid, Launch)> {
 }
 
 impl Session {
+    pub fn verified_user(&self) -> Option<&UserId> {
+        self.local_user.as_ref().filter(|_| self.verified)
+    }
+
+    pub fn reset_log(&mut self) {
+        self.reset_room();
+        self.osc = Discovery::default();
+        self.verified = false;
+    }
+
+    fn authenticate(&mut self, user: &str) {
+        let id = user
+            .trim_end()
+            .strip_suffix(')')
+            .and_then(|s| s.rsplit_once(" ("))
+            .map(|(_, id)| id)
+            .filter(|s| s.starts_with("usr_") && s.len() == 40)
+            .and_then(|id| UserId::parse(id).ok());
+        self.verified = id.is_some();
+        self.local_user = id;
+    }
+
     pub fn reset_room(&mut self) {
         self.room = None;
         self.next_name = None;
@@ -155,14 +180,36 @@ impl Session {
         let line = payload(line)?;
         if let Some(body) = line.strip_prefix("[Behaviour] ") {
             self.behaviour(body, cfg, now, historical)
+        } else if let Some(service) = line.strip_prefix("Advertising Service VRChat-Client-") {
+            self.osc.advertise(service);
+            None
         } else if let Some(user) = line.strip_prefix("User Authenticated: ") {
-            if let Some((_, id)) = user
-                .trim_end()
-                .strip_suffix(')')
-                .and_then(|s| s.rsplit_once(" ("))
-                && let Ok(uid) = UserId::parse(id)
+            self.authenticate(user);
+            None
+        } else if let Some((component, event)) = line
+            .strip_prefix("[Authentication - ")
+            .and_then(|s| s.split_once("] "))
+            && !component.is_empty()
+            && component.len() <= 256
+            && !component.contains(']')
+        {
+            if let Some(user) = event
+                .strip_prefix("Preforming post login checks for ")
+                .or_else(|| event.strip_prefix("Performing post login checks for "))
             {
-                self.local_user = Some(uid);
+                self.authenticate(user);
+            } else if [
+                "Logging out",
+                "Logged out",
+                "Logout",
+                "Signing out",
+                "Signed out",
+            ]
+            .iter()
+            .any(|s| event.starts_with(s))
+            {
+                self.local_user = None;
+                self.verified = false;
             }
             None
         } else {

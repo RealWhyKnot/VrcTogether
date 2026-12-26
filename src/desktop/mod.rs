@@ -1,5 +1,6 @@
 mod account;
 mod commands;
+mod controls;
 mod job;
 mod platform;
 mod steam;
@@ -49,10 +50,12 @@ struct Controller {
     game: Option<Game>,
     tail: Option<Tail>,
     log_error: bool,
+    log_pending: bool,
     started: Instant,
     session: Session,
     pending_action: Option<Action>,
     auth: Auth,
+    controls: controls::Controls,
     directory: Vec<Contact>,
     directory_loaded: bool,
     directory_fetched: Option<Instant>,
@@ -92,10 +95,12 @@ impl Controller {
             game: None,
             tail: None,
             log_error: false,
+            log_pending: false,
             started: Instant::now(),
             session: Session::default(),
             pending_action: None,
             auth,
+            controls: controls::Controls::new(&dir, updates.agent()),
             directory: Vec::new(),
             directory_loaded: false,
             directory_fetched: None,
@@ -223,6 +228,7 @@ impl Controller {
             if let Some(exit) = self.exit.take() {
                 self.finish_exit(exit).await;
             }
+            self.sync_controls();
             let view = self.view();
             if last.as_ref() != Some(&view) {
                 if tray.refresh(&view).is_err() {
@@ -275,10 +281,7 @@ fn has(args: &[String], flag: &str) -> bool {
 
 fn navigation_guard() -> tauri::plugin::TauriPlugin<tauri::Wry> {
     tauri::plugin::Builder::new("navigation-guard")
-        .on_navigation(|webview, url| match webview.label() {
-            "main" => account::allowed_main_url(url),
-            _ => false,
-        })
+        .on_navigation(|webview, url| controls::allowed(webview.label(), url))
         .build()
 }
 
@@ -299,8 +302,21 @@ pub fn run() {
                 .build(),
         )
         .plugin(tauri_plugin_updater::Builder::new().build())
-        .invoke_handler(tauri::generate_handler![commands::dispatch])
+        .invoke_handler(tauri::generate_handler![
+            commands::dispatch,
+            controls::open_controls,
+            controls::avatar_controls
+        ])
         .on_window_event(|window, event| {
+            if window.label() == "avatars"
+                && matches!(
+                    event,
+                    WindowEvent::CloseRequested { .. } | WindowEvent::Destroyed
+                )
+                && let Some(controls) = window.try_state::<controls::Controls>()
+            {
+                controls.stop(window.app_handle());
+            }
             if window.label() == "main"
                 && let WindowEvent::CloseRequested { api, .. } = event
             {
@@ -319,6 +335,7 @@ pub fn run() {
                 .join(r"AppData\LocalLow\VRChat\VRChat");
             let tray = Tray::new(app.handle(), tx)?;
             let controller = Controller::new(app.handle().clone(), dir, logs);
+            app.manage(controller.controls.clone());
             tauri::async_runtime::spawn(controller.run(rx, tray, watch, quiet));
             Ok(())
         })

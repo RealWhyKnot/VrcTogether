@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2024"
 rust-version = "1.97"
 license = "GPL-3.0-or-later"
-description = "Shared homes and party invites for VRChat on Windows"
+description = "Shared homes, party invites and avatar controls for VRChat on Windows"
 publish = false
 
 [build-dependencies]
@@ -12,12 +12,17 @@ tauri-build = { version = "2.8", features = [] }
 
 [dependencies]
 base64 = "0.23"
-futures-util = "0.3"
+futures-util = { version = "0.3", features = ["sink"] }
+getrandom = "0.4"
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
+netstat2 = "0.11"
 qrcode = { version = "0.15", default-features = false }
-reqwest = { version = "0.13", default-features = false, features = ["rustls", "cookies", "json", "stream", "system-proxy"] }
+reqwest = { version = "0.13", default-features = false, features = ["rustls", "cookies", "json", "query", "stream", "system-proxy"] }
 semver = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+sha2 = "0.11"
+snow = { version = "0.10.3", default-features = false, features = ["std", "use-getrandom", "use-curve25519", "use-chacha20poly1305", "use-sha2"] }
 sysinfo = { version = "0.40", default-features = false, features = ["system"] }
 tauri = { version = "2.13", features = ["image-png", "tray-icon"] }
 tauri-plugin-autostart = "2.7"
@@ -25,8 +30,11 @@ tauri-plugin-single-instance = "2.5"
 tauri-plugin-updater = { version = "2.14", default-features = false, features = ["system-proxy"] }
 tempfile = "3"
 tokio = { version = "1", features = ["fs", "io-util", "macros", "net", "process", "sync", "time"] }
+tokio-tungstenite = { version = "0.30", default-features = false, features = ["connect", "rustls-tls-webpki-roots"] }
 url = "2"
 uuid = { version = "1", features = ["v4"] }
+zeroize = "1"
+windows-dpapi = "0.2"
 windows-registry = "0.101"
 windows-sys = { version = "0.101", features = ["Win32_System_Pipes", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 

@@ -99,7 +99,7 @@ pub async fn dispatch(
     if window.label() != "main"
         || !window
             .url()
-            .is_ok_and(|u| super::account::allowed_main_url(&u))
+            .is_ok_and(|u| super::controls::allowed("main", &u))
     {
         return Err("Open the desktop app to continue.".into());
     }
@@ -279,6 +279,7 @@ impl Controller {
     }
 
     pub(super) async fn finish_exit(&mut self, exit: Exit) {
+        self.controls.stop(&self.app);
         self.session.auto_invite = false;
         self.cancel_travel();
         self.clear_directory();

@@ -1,0 +1,219 @@
+"use strict";
+
+const library = (() => {
+  const categories = { collection: "All avatars", uploads: "Uploaded", purchases: "Purchased" };
+  const compact = matchMedia("(max-width: 56rem)");
+  const short = matchMedia("(max-height: 39rem)");
+  const collator = new Intl.Collator(undefined, { sensitivity: "base", numeric: true });
+  const images = new Map();
+  const tiles = new Map();
+  let avatars = [];
+  let current;
+  let selected;
+  let category = "collection";
+  let alphabetical = false;
+  let matches = [];
+  let page = 0;
+  let loading;
+  let busy = false;
+
+  function listView() {
+    return byId("grid").classList.contains("rows");
+  }
+
+  function pageSize() {
+    if (listView()) return short.matches ? 5 : 8;
+    return (compact.matches ? 2 : 3) * (short.matches ? 2 : 3);
+  }
+
+  function photo(container, slot) {
+    const src = images.get(slot);
+    if (src) {
+      const image = element("img");
+      image.alt = "";
+      image.decoding = "async";
+      image.src = src;
+      container.replaceChildren(image);
+    } else {
+      container.replaceChildren(glyph("user-round"));
+    }
+  }
+
+  function receive(slot, jpeg) {
+    if (loading !== slot) return;
+    loading = undefined;
+    if (images.size >= 48) images.delete(images.keys().next().value);
+    images.set(slot, jpeg ? "data:image/jpeg;base64," + jpeg : "");
+    if (selected === slot) photo(byId("portrait"), slot);
+    if (tiles.has(slot)) photo(tiles.get(slot).firstElementChild, slot);
+    loadNext();
+  }
+
+  function loadNext() {
+    if (loading !== undefined || byId("library").hidden) return;
+    const slot = [selected, ...tiles.keys()].find(i => avatars[i]?.preview && !images.has(i));
+    if (slot === undefined) return;
+    loading = slot;
+    preview(slot);
+  }
+
+  function controls() {
+    const wearing = selected === current;
+    byId("wear").disabled = busy || wearing || selected === undefined;
+    text("wearText", busy ? "Changing…" : wearing ? "Current Avatar" : "Change Into Avatar");
+  }
+
+  function select(slot) {
+    selected = slot;
+    visible("portrait", slot !== undefined);
+    visible("wear", slot !== undefined);
+    const avatar = avatars[slot];
+    text("avatarName", avatar?.name);
+    byId("avatarName").title = avatar?.name || "";
+    text("source", avatar ? avatar.purchased ? "Purchased" : "Uploaded" : "");
+    for (const [i, tile] of tiles) {
+      tile.setAttribute("aria-checked", String(i === slot));
+      tile.tabIndex = i === slot ? 0 : -1;
+    }
+    if (avatar) photo(byId("portrait"), slot);
+    else byId("portrait").replaceChildren();
+    controls();
+    loadNext();
+  }
+
+  function tile(slot) {
+    const item = avatars[slot];
+    const button = element("button", "tile");
+    labelButton(button, item.name);
+    button.setAttribute("role", "radio");
+    const picture = element("span", "photo");
+    photo(picture, slot);
+    button.append(picture, element("span", "clip", item.name));
+    if (slot === current) {
+      const badge = element("span", "wearing");
+      badge.append(glyph("check"));
+      button.append(badge);
+      button.setAttribute("aria-current", "true");
+    }
+    button.addEventListener("click", () => select(slot));
+    tiles.set(slot, button);
+    return button;
+  }
+
+  function draw() {
+    tiles.clear();
+    const size = pageSize();
+    const group = matches.slice(page * size, (page + 1) * size);
+    byId("grid").replaceChildren(...group.map(tile));
+    visible("grid", group.length);
+    visible("noAvatars", !group.length);
+    paginate("avatar", page, Math.ceil(matches.length / size));
+    select(group.includes(selected) ? selected : group[0] ?? current);
+  }
+
+  function filter(focus) {
+    const query = byId("avatarFilter").value.trim().toLowerCase();
+    matches = [];
+    for (const [slot, avatar] of avatars.entries()) {
+      if (category !== "collection" && avatar.purchased !== (category === "purchases")) continue;
+      if (avatar.name.toLowerCase().includes(query)) matches.push(slot);
+    }
+    if (alphabetical) matches.sort((a, b) => collator.compare(avatars[a].name, avatars[b].name));
+    page = Math.floor(Math.max(0, matches.indexOf(focus)) / pageSize());
+    selected = focus;
+    text("categoryTitle", categories[category] + " (" + matches.length + ")");
+    for (const id of Object.keys(categories)) byId(id).setAttribute("aria-pressed", String(category === id));
+    draw();
+  }
+
+  function choose(id, focus) {
+    category = id;
+    byId("avatarFilter").value = "";
+    filter(focus);
+  }
+
+  function sortLabel() {
+    byId("sort").querySelector("use").setAttribute("href", "#glyph-arrow-down-" + (alphabetical ? "a-z" : "wide-narrow"));
+    labelButton(byId("sort"), alphabetical ? "Restore default order" : "Sort by name");
+    text("order", alphabetical ? "Name" : "Default");
+  }
+
+  function reset() {
+    avatars = [];
+    current = selected = loading = undefined;
+    matches = [];
+    tiles.clear();
+    images.clear();
+    byId("grid").replaceChildren();
+    byId("portrait").replaceChildren();
+    byId("avatarFilter").value = "";
+    for (const id of ["wearing", "avatarName", "source", "categoryTitle"]) text(id, "");
+    byId("avatarName").title = "";
+    for (const id of Object.keys(categories)) byId(id).querySelector("span").textContent = "";
+  }
+
+  function open(menu, keep) {
+    if (!keep) {
+      reset();
+      if (!menu.avatars.length) return;
+      avatars = menu.avatars;
+    }
+    loading = undefined;
+    busy = false;
+    current = menu.current ?? undefined;
+    visible("current", current !== undefined);
+    text("wearing", avatars[current]?.name);
+    if (keep) return draw();
+    alphabetical = false;
+    const purchased = avatars.reduce((sum, item) => sum + Number(item.purchased), 0);
+    const counts = { collection: avatars.length, uploads: avatars.length - purchased, purchases: purchased };
+    for (const [id, count] of Object.entries(counts)) {
+      byId(id).querySelector("span").textContent = count;
+      byId(id).disabled = !count;
+    }
+    sortLabel();
+    choose("collection", current);
+  }
+
+  for (const id of Object.keys(categories)) click(id, () => choose(id));
+  click("current", () => choose("collection", current));
+  click("resetAvatarSearch", () => {
+    choose(category);
+    byId("avatarFilter").focus();
+  });
+  click("avatarPrev", () => { page--; draw(); });
+  click("avatarNext", () => { page++; draw(); });
+  click("layout", () => {
+    const list = byId("grid").classList.toggle("rows");
+    byId("layout").querySelector("use").setAttribute("href", list ? "#glyph-layout-grid" : "#glyph-list");
+    labelButton(byId("layout"), list ? "Show grid" : "Show list");
+    filter(selected);
+  });
+  click("sort", () => {
+    alphabetical = !alphabetical;
+    sortLabel();
+    filter(selected);
+  });
+  click("wear", () => {
+    if (!busy && selected !== undefined && selected !== current) change({ kind: "wear", slot: selected });
+  });
+  byId("avatarFilter").addEventListener("input", () => filter());
+  for (const media of [compact, short]) media.addEventListener("change", () => {
+    if (!avatars.length) return;
+    page = Math.floor(Math.max(0, matches.indexOf(selected)) / pageSize());
+    draw();
+  });
+  byId("grid").addEventListener("keydown", event => {
+    const columns = listView() ? 1 : compact.matches ? 2 : 3;
+    const step = { ArrowRight: 1, ArrowDown: columns, ArrowLeft: -1, ArrowUp: -columns }[event.key];
+    if (!step) return;
+    event.preventDefault();
+    const grid = [...tiles.values()];
+    const index = grid.indexOf(event.target);
+    const next = grid[(index + step + grid.length) % grid.length];
+    next?.focus();
+    next?.click();
+  });
+
+  return { open, reset, loadNext, receive, busy(value) { busy = value; controls(); } };
+})();

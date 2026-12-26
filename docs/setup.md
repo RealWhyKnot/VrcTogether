@@ -1,4 +1,4 @@
-# Set up a party and shared home
+# Set up VRC Together
 
 A shared home points to one **instance**. You can give it any name you like. Only the link needs to match across everyone’s PC.
 
@@ -35,6 +35,37 @@ Select **Sign in** and enter your VRChat username or email and password. If VRCh
 You can also choose **Use QR code** to scan with a device already signed in to VRChat, or select **Open browser** to approve the code in your regular browser. Treat both the QR code and the text code as private. Cancel if you didn’t start the request.
 
 If a QR code expires, select **Get new code**. If VRChat asks you to wait, let the timer run out before retrying. You can keep using your home and incoming invites in the meantime.
+
+## Share avatar controls
+
+Both people need VRC Together. Only the person wearing the avatar needs VRChat running.
+
+<img src="assets/avatar-controls.png" width="840" alt="Avatar controls with Glasses, Hoodie, and Headphones selected on the wheel and in the list">
+
+1. In VRChat’s [Action Menu](https://docs.vrchat.com/docs/osc-overview), turn on **OSC → Enabled**. Open **Avatars** in VRC Together or **Avatar controls** from the tray.
+2. Pick switches on the wheel or in the list. **All toggles** includes every page and folder on this avatar, even during a search. To share avatar switching too, sign in to the same VRChat account and turn on **Allow avatar changes**.
+3. Select **Create invite** and send the code privately. It expires in five minutes. Your friend opens **Join a friend**, pastes the code, and selects **Join**.
+4. You’ll each see a six-digit number. Have your friend read theirs back to you. If it matches yours, click **Allow control**. A different number means you should cancel and send a fresh invite.
+
+In **Expressions**, your friend can flip one switch or use **All on** and **All off**. Those buttons affect every page in the open folder or search results. **Stop** cancels the remaining changes.
+
+For a different avatar, open **Avatars**, pick an upload or purchase and click **Change Into Avatar**. If both avatars have a switch called Hat, sharing Hat on the first one doesn’t share it on the second. The person wearing the avatar can pick new switches and click **Apply changes**.
+
+The wheel shows [on/off parameters](https://docs.vrchat.com/docs/osc-avatar-parameters) that VRChat lets the app read and write. Folders follow parameter names. Custom menu art, sliders, and 3D previews aren’t available through OSC. If you changed avatars before creating the invite, select **Refresh avatar toggles**.
+
+### Keep a friend connected
+
+If you just want to try it out, leave **Remember this friend** off. You’ll have up to an hour together. Closing either Avatar controls window ends the session.
+
+For a regular partner, check **Remember this friend** on both PCs. Whoever’s joining checks it before **Join**. The person wearing the avatar checks it before **Allow control**. Each Windows profile has room for one saved friend.
+
+After that, you can both quit VRC Together and come back another day. Run the app on both PCs and start VRChat on the same account you used to share your avatar. With OSC enabled, your friend’s controls open automatically. They get the switches you picked for that avatar.
+
+If you allowed [avatar changes](https://docs.vrchat.com/docs/vrchat-202542), your friend can still pick from your last saved list of uploads and purchases. Sign back in to VRC Together to refresh that list.
+
+Choose **Pause** in the window or **End avatar session** in the tray. Control resumes when you reconnect, reopen the window or start VRChat again.
+
+To end the connection, choose **Forget friend**. That deletes the link on this PC. You’ll need a new invite to pair again.
 
 ## Move from the earlier helpers
 

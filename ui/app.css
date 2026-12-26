@@ -17,6 +17,17 @@ main:where(:has(.session:not([hidden]))) {
 header { gap: 12px; padding: 0 8px var(--gap); }
 header img { flex: none; }
 header .detail { margin-top: 4px; }
+#avatars { color: var(--text); gap: 6px; }
+#avatars.connected { color: var(--accent); background: var(--highlight); }
+#updateShortcut:not([hidden]) + #avatars span { display: none; }
+@media (min-width: 25.0625rem) {
+  #updateShortcut[hidden] + #avatars { padding-inline: 13px; }
+}
+header:has(#updateShortcut:not([hidden])) { gap: 4px; }
+@media (max-width: 25rem) {
+  #avatars span { display: none; }
+  #session header { gap: 4px; }
+}
 .grow { min-width: 0; flex: 1; }
 .end { margin-inline-start: auto; }
 .clip { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; min-width: 0; }

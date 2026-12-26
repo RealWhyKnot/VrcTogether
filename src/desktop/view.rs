@@ -50,6 +50,7 @@ pub struct View {
     pub present_names: Vec<String>,
     pub active_count: usize,
     pub running: bool,
+    pub controls_active: bool,
     pub world: Option<String>,
     pub world_link: Option<vrctogether::links::Launch>,
     pub at_home: bool,
@@ -186,6 +187,7 @@ impl Controller {
             present_names,
             active_count,
             running: self.game.is_some(),
+            controls_active: self.controls.active(),
             world: s.room.as_ref().map(|r| r.name.clone()),
             world_link: s.room.as_ref().map(|r| r.link.clone()),
             at_home: self

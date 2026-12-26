@@ -90,7 +90,7 @@ impl Default for StoredSettings {
     }
 }
 
-pub(crate) fn is_unsafe_text_char(c: char) -> bool {
+pub fn is_unsafe_text_char(c: char) -> bool {
     c.is_control()
         || matches!(
             c,
