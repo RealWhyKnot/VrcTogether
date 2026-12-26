@@ -13,6 +13,8 @@
   <script defer src="common.js"></script>
   <script defer src="avatar-menu.js"></script>
   <script defer src="public-avatars.js"></script>
+  <script defer src="action-puppets.js"></script>
+  <script defer src="action-menu.js"></script>
   <script defer src="expressions.js"></script>
   <script defer src="library.js"></script>
   <script defer src="avatars.js"></script>
@@ -61,15 +63,31 @@
     <symbol id="glyph-feather" viewBox="0 0 24 24"><path d="M14.086 18.412A2 2 0 0 1 12.67 19H5v-7.672a2 2 0 0 1 .586-1.414L11.75 3.75a6 6 0 1 1 8.49 8.49z" /><path d="M16 8 2 22" /><path d="M17.488 15H9" /></symbol>
     <symbol id="glyph-flame" viewBox="0 0 24 24"><path d="M12 3q1 4 4 6.5t3 5.5a1 1 0 0 1-14 0 5 5 0 0 1 1-3 1 1 0 0 0 5 0c0-2-1.5-3-1.5-5q0-2 2.5-4" /></symbol>
     <symbol id="glyph-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4" /><path d="M12 2v2" /><path d="M12 20v2" /><path d="m4.93 4.93 1.41 1.41" /><path d="m17.66 17.66 1.41 1.41" /><path d="M2 12h2" /><path d="M20 12h2" /><path d="m6.34 17.66-1.41 1.41" /><path d="m19.07 4.93-1.41 1.41" /></symbol>
+    <symbol id="glyph-vrc-back" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M10.8 4.4 4.1 10.6a.9.9 0 0 0 0 1.3l6.7 6.1a.8.8 0 0 0 1.3-.6v-3.5c3.8.1 6.4 1.4 8 4.2.2.4.8.2.8-.2 0-5.4-3.3-9.3-8.8-9.8V5a.8.8 0 0 0-1.3-.6Z" /></symbol>
+    <symbol id="glyph-vrc-submenu" viewBox="0 0 24 24"><circle cx="5.5" cy="7" r="1.5" fill="currentColor" stroke="none" /><circle cx="5.5" cy="12" r="1.5" fill="currentColor" stroke="none" /><circle cx="5.5" cy="17" r="1.5" fill="currentColor" stroke="none" /><path d="M10 7h9M10 12h9M10 17h9" stroke-width="2.5" /></symbol>
+    <symbol id="glyph-vrc-play" viewBox="0 0 24 24"><polygon points="8,5.5 19,12 8,18.5" stroke-width="2.4" fill="none" /></symbol>
+    <symbol id="glyph-vrc-play-solid" viewBox="0 0 24 24"><polygon points="8,5.5 19,12 8,18.5" fill="currentColor" stroke="currentColor" stroke-width="1.6" /></symbol>
+    <symbol id="glyph-vrc-active-ring" viewBox="0 0 48 48"><path d="M35.5 13.5A15.5 15.5 0 1 1 13 13" stroke-width="4.4" fill="none" /><polygon points="7,8.5 19,10 12.5,20" fill="currentColor" stroke="none" /></symbol>
+    <symbol id="glyph-vrc-radial" viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 1-7.8 4.5" stroke-width="2.6" /><circle cx="12" cy="12" r="2.2" fill="currentColor" stroke="none" /></symbol>
+    <symbol id="glyph-vrc-axis" viewBox="0 0 24 24"><path d="M12 3v18M3 12h18M9 6l3-3 3 3M9 18l3 3 3-3M6 9l-3 3 3 3M18 9l3 3-3 3" stroke-width="2.2" /></symbol>
+    <symbol id="glyph-vrc-button" viewBox="0 0 24 24"><circle cx="12" cy="12" r="7.5" stroke-width="2.4" /><circle cx="12" cy="12" r="3" fill="currentColor" stroke="none" /></symbol>
+    <symbol id="glyph-vrc-folder" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4.2l2 2H19a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z" stroke-width="2" /></symbol>
+    <symbol id="glyph-vrc-person" viewBox="0 0 24 24"><circle cx="12" cy="7.5" r="3.2" fill="currentColor" stroke="none" /><path fill="currentColor" stroke="none" d="M8.5 12.2a2 2 0 0 1 2-1.2h3a2 2 0 0 1 2 1.2l1.2 4.6a1 1 0 0 1-1.9.5L14 14.5V21a1 1 0 0 1-2 0v-3.5h-.2V21a1 1 0 0 1-2 0v-6.5l-.8 2.8a1 1 0 0 1-1.9-.5Z" /></symbol>
   </svg>
   <header class="bar">
     <img src="mark.svg" alt="" width="32" height="32">
     <h1 id="title">Avatar controls</h1>
     <span class="clip" id="identity"></span>
-    <span id="sessionLeft" role="timer" title="Ends when either window closes" hidden></span>
-    <button id="joinFriend" hidden><svg aria-hidden="true"><use href="#glyph-users-round"></use></svg>Join a friend</button>
-    <button id="forget" class="quiet" hidden>Forget friend</button>
-    <button id="stop" hidden><svg aria-hidden="true"><use href="#glyph-link-2-off"></use></svg><span id="stopLabel">Stop sharing</span></button>
+    <nav id="tabs" aria-label="Friend controls" hidden>
+      <button id="showExpressions" aria-controls="expressions"><svg aria-hidden="true"><use href="#glyph-smile"></use></svg>Expressions</button>
+      <button id="showLibrary" aria-controls="library"><svg aria-hidden="true"><use href="#glyph-book-user"></use></svg><span id="avatarTabLabel">Avatars</span></button>
+    </nav>
+    <div class="bar-end">
+      <span id="sessionLeft" role="timer" title="Ends when either window closes" hidden></span>
+      <button id="joinFriend" hidden><svg aria-hidden="true"><use href="#glyph-users-round"></use></svg>Join a friend</button>
+      <button id="forget" class="quiet" hidden>Forget friend</button>
+      <button id="stop" hidden><svg aria-hidden="true"><use href="#glyph-link-2-off"></use></svg><span id="stopLabel">Stop sharing</span></button>
+    </div>
   </header>
   <main>
     <section id="welcome" aria-label="Connect" class="center">
@@ -177,20 +195,23 @@
     </dialog>
     <section id="expressions" aria-label="Expressions" hidden>
       <div class="stage">
-        <div id="wheel" role="group" aria-label="Expression wheel"></div>
-        <div id="blankWheel" class="intro" hidden>
-          <svg aria-hidden="true"><use href="#glyph-toggle-left"></use></svg>
-          <h2 id="noToggles"></h2>
-          <p id="toggleHint"></p>
-        </div>
         <div class="wheel-caption">
           <button id="up" class="icon" title="Back" aria-label="Back to parent folder" hidden><svg aria-hidden="true"><use href="#glyph-arrow-left"></use></svg></button>
+          <nav id="crumbs" class="crumbs" aria-label="Menu path" hidden></nav>
           <h2 id="folder" class="clip">Expressions</h2>
           <nav id="togglePager" class="pager" aria-label="toggle pages">
-          <button id="togglePrev" class="icon" aria-label="Previous toggle page" title="Previous page"><svg aria-hidden="true"><use href="#glyph-chevron-left"></use></svg></button>
-          <span id="togglePage" aria-live="polite"></span>
-          <button id="toggleNext" class="icon" aria-label="Next toggle page" title="Next page"><svg aria-hidden="true"><use href="#glyph-chevron-right"></use></svg></button>
-        </nav>
+            <button id="togglePrev" class="icon" aria-label="Previous toggle page" title="Previous page"><svg aria-hidden="true"><use href="#glyph-chevron-left"></use></svg></button>
+            <span id="togglePage" aria-live="polite"></span>
+            <button id="toggleNext" class="icon" aria-label="Next toggle page" title="Next page"><svg aria-hidden="true"><use href="#glyph-chevron-right"></use></svg></button>
+          </nav>
+        </div>
+        <div class="wheel-slot">
+          <div id="wheel" role="group" aria-label="Expression wheel"></div>
+          <div id="blankWheel" class="intro" hidden>
+            <svg aria-hidden="true"><use href="#glyph-toggle-left"></use></svg>
+            <h2 id="noToggles"></h2>
+            <p id="toggleHint"></p>
+          </div>
         </div>
       </div>
       <div class="panel">
@@ -230,12 +251,6 @@
           <span id="scopeLabel">All toggles</span>
           <input id="all" type="checkbox">
         </label>
-        <div id="bulk" class="row" role="group" aria-label="Change several toggles" hidden>
-          <small id="bulkScope" role="status"></small>
-          <button id="allOn">All on</button>
-          <button id="allOff">All off</button>
-          <button id="cancelBatch" hidden>Stop</button>
-        </div>
         <div class="toggle-rows">
           <div id="toggles" aria-label="Toggle list" role="group"></div>
         </div>
@@ -265,6 +280,7 @@
         <div id="noAvatars" hidden>
           <svg aria-hidden="true"><use href="#glyph-search"></use></svg>
           <h2 id="emptyLibrary">No matching avatars</h2>
+          <p id="emptyLibraryHint" hidden></p>
           <button id="resetAvatarSearch">Clear search</button>
         </div>
         <nav id="avatarPager" class="pager" aria-label="avatar pages">
@@ -281,10 +297,6 @@
       </div>
     </section>
   </main>
-  <nav id="tabs" aria-label="Friend controls" hidden>
-    <button id="showExpressions" aria-controls="expressions"><svg aria-hidden="true"><use href="#glyph-smile"></use></svg>Expressions</button>
-    <button id="showLibrary" aria-controls="library"><svg aria-hidden="true"><use href="#glyph-book-user"></use></svg>Avatars</button>
-  </nav>
   <div id="message" hidden>
     <p id="status" role="status"></p>
     <button id="dismiss" class="icon" aria-label="Dismiss message" title="Dismiss"><svg aria-hidden="true"><use href="#glyph-x"></use></svg></button>

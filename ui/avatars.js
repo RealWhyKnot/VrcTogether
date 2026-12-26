@@ -62,10 +62,11 @@ function display(panel) {
   if (!context.saved && forgetPrompt.open) forgetPrompt.close();
   byId("stop").querySelector("use").setAttribute("href", editing ? "#glyph-arrow-left" : "#glyph-link-2-off");
   text("stopLabel", editing ? "Back" : context.saved ? "Pause" : sharing ? "Stop sharing" : "Disconnect");
-  visible("tabs", active && hasBoth);
+  visible("tabs", active && !sharing && hasBoth);
   byId("showExpressions").setAttribute("aria-pressed", String(panel === "expressions"));
   byId("showLibrary").setAttribute("aria-pressed", String(panel === "library"));
   if (panel === "library") library.loadNext();
+  if (panel === "expressions") expressions.loadIcons();
 }
 
 function sessionClock() {
@@ -150,6 +151,7 @@ function clearSession() {
   byId("join").disabled = true;
   text("digits", "");
   text("grant", "");
+  text("avatarTabLabel", "Avatars");
   notifyUser("");
   configure();
   if (context.saved) savedScreen();
@@ -285,7 +287,7 @@ async function send(action) {
   } catch (error) {
     if (!role || context.epoch !== epoch || revision !== rev) return;
     if (action.kind === "preview") return library.receive(action.slot, "");
-    expressions.endBatch();
+    if (action.kind === "menuIcon") return expressions.receiveIcon(action.slot, "");
     finishChange();
     expressions.saving(false);
     byId("approve").disabled = false;
@@ -297,6 +299,19 @@ async function send(action) {
 
 function preview(slot) {
   send({ kind: "preview", slot, revision });
+}
+
+function requestMenuIcon(slot) {
+  send({ kind: "menuIcon", slot, revision });
+}
+
+function sendParam(slot, value, isFloat) {
+  if (role !== "guest" || !active) return;
+  if (isFloat) {
+    send({ kind: "setParam", slot, value, revision });
+    return;
+  }
+  change({ kind: "setParam", slot, value });
 }
 
 function change(action) {
@@ -311,7 +326,6 @@ function change(action) {
 function feedback(result) {
   if (result !== "changing" && role === "guest") {
     finishChange();
-    expressions.completed(result);
   }
   const notes = {
     wait: "Give VRChat a moment, then try again.",
@@ -434,12 +448,14 @@ function receive(data) {
       revision = data.revision;
       const keepLibrary = data.kind === "selection";
       const menu = keepLibrary ? data : data.menu;
-      const hasAvatars = keepLibrary || menu.avatars.length > 0 || menu.canAdd;
+      const hasMenu = !!(menu.expressionMenu && menu.expressionMenu.items?.length > 0) || (menu.toggles?.length > 0);
+      const hasAvatars = keepLibrary || menu.avatars.length > 0 || menu.canAdd || !!menu.avatarsPending;
       publicAvatars.received(menu, keepLibrary);
-      hasBoth = hasAvatars && menu.toggles.length > 0;
+      hasBoth = hasAvatars && hasMenu;
+      if (!keepLibrary) text("avatarTabLabel", menu.avatars.length ? "Avatars (" + menu.avatars.length + ")" : "Avatars");
       expressions.open(menu, false);
       library.open(menu, keepLibrary);
-      display(hasAvatars && (!menu.toggles.length || wasBrowsing) ? "library" : "expressions");
+      display(hasAvatars && (!hasMenu || wasBrowsing) ? "library" : "expressions");
       break;
     }
     case "feedback":
@@ -448,11 +464,16 @@ function receive(data) {
     case "values":
       expressions.values(data.values);
       break;
+    case "paramValues":
+      expressions.paramValues(data.values);
+      break;
     case "image":
       if (data.revision === revision) library.receive(data.slot, data.jpeg);
       break;
+    case "menuIcon":
+      if (data.revision === revision) expressions.receiveIcon(data.slot, data.data);
+      break;
     case "error":
-      expressions.endBatch();
       expressions.saving(false);
       if (role === "guest") finishChange();
       if (!publicAvatars.fail(data.message)) notifyUser(data.message, true);
@@ -473,7 +494,6 @@ click("editAccess", () => {
 });
 click("forget", () => {
   if (stopping || !context.saved || forgetPrompt.open) return;
-  expressions.endBatch();
   byId("forget").focus({ preventScroll: true });
   forgetPrompt.showModal();
 });
@@ -492,10 +512,7 @@ byId("pairing").addEventListener("cancel", event => {
   stop("cancel");
 });
 click("showExpressions", () => display("expressions"));
-click("showLibrary", () => {
-  expressions.endBatch();
-  display("library");
-});
+click("showLibrary", () => display("library"));
 click("signIn", async () => {
   try {
     await invoke({ kind: "signIn" });

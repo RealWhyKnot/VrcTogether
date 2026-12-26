@@ -311,7 +311,10 @@ impl Controller {
     }
 
     pub(super) async fn finish_exit(&mut self, exit: Exit) {
-        self.controls.stop(&self.app);
+        self.controls.stop_closing();
+        if let Some(window) = self.app.get_webview_window("avatars") {
+            let _ = window.destroy();
+        }
         self.session.auto_invite = false;
         self.cancel_travel();
         self.clear_directory();

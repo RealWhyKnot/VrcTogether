@@ -1,5 +1,6 @@
 mod catalog;
 mod guest;
+mod menu;
 mod owner;
 mod previews;
 mod protocol;
@@ -12,7 +13,7 @@ use protocol::{Action, Event, Interface, Revocation};
 use remember::{Link, Store};
 use serde::{Deserialize, Serialize};
 use std::{
-    path::Path,
+    path::{Path, PathBuf},
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, Ordering},
@@ -41,6 +42,7 @@ pub(super) struct Controls(Arc<Mutex<Inner>>);
 struct Inner {
     enabled: bool,
     store: Store,
+    log_dir: PathBuf,
     user: Option<UserId>,
     agent: Option<String>,
     opened: bool,
@@ -192,14 +194,15 @@ impl Inner {
             .filter(|_| owner)
             .map(|(api, user)| (api.clone(), user.id.clone()));
         let epoch = self.epoch;
-        let (commands, actions) = mpsc::channel(8);
-        let (events, mut output) = mpsc::channel(16);
+        let (commands, actions) = mpsc::channel(32);
+        let (events, mut output) = mpsc::channel(64);
         let permission = Revocation::default();
         let agent = self.agent.clone();
         let sharing = Arc::new(AtomicBool::new(matches!(mode, Start::Resume(_))));
         let active = sharing.clone();
         let mut ui = Interface {
             store: self.store.clone(),
+            log_dir: self.log_dir.clone(),
             user: self.user.clone(),
             actions,
             events,
@@ -272,10 +275,11 @@ impl Inner {
 }
 
 impl Controls {
-    pub(super) fn new(dir: &Path, agent: Option<String>) -> Self {
+    pub(super) fn new(dir: &Path, log_dir: PathBuf, agent: Option<String>) -> Self {
         Self(Arc::new(Mutex::new(Inner {
             enabled: true,
             store: Store::open(dir),
+            log_dir,
             user: None,
             agent,
             opened: false,
@@ -313,6 +317,12 @@ impl Controls {
                 worker.sharing.load(Ordering::Relaxed) && !worker.task.is_finished()
             })
         })
+    }
+
+    pub(super) fn stop_closing(&self) {
+        if let Ok(mut inner) = self.0.lock() {
+            inner.stop();
+        }
     }
 
     pub(super) fn stop(&self, app: &AppHandle) {

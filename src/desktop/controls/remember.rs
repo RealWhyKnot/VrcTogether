@@ -199,6 +199,10 @@ impl Store {
         self.value.lock().map_err(|_| UNAVAILABLE)?.clone()
     }
 
+    pub fn menus_dir(&self) -> PathBuf {
+        self.path.with_file_name("menus")
+    }
+
     fn public_file(&self, user: &UserId) -> (PathBuf, String) {
         let purpose = format!("app.vrctogether.desktop/public-avatars/1/{}", user.as_str());
         let key = URL_SAFE_NO_PAD.encode(Sha256::digest(purpose.as_bytes()));

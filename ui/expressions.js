@@ -17,8 +17,6 @@ const expressions = (() => {
   let pending = false;
   let sending = false;
   let scope = [];
-  let batch;
-  let nextChange = 0;
   const icons = [
     [/glasses|goggles|shades/, "glasses"],
     [/crown|hat|cap\b|headdress/, "crown"],
@@ -62,58 +60,21 @@ const expressions = (() => {
       !selected.size && !byId("allowAvatars").checked && !publicAvatars.choices().share;
   }
 
-  function bulkControls() {
-    if (owner) {
-      const count = scope.length === toggles.length ? selected.size :
-        scope.reduce((total, slot) => total + Number(selected.has(toggles[slot][0])), 0);
-      byId("all").checked = count > 0 && count === scope.length;
-      byId("all").indeterminate = count > 0 && count < scope.length;
-      byId("all").disabled = pending || !scope.length;
-    }
-    const group = !owner && scope.length > 1;
-    visible("bulk", group);
-    byId("toggleFilter").disabled = !!batch;
-    byId("up").disabled = !!batch;
-    if (!group) return;
-    const area = byId("toggleFilter").value.trim() ? " matches" : prefix ? " in folder" : " shared";
-    text("bulkScope", batch ? batch.index + " / " + batch.slots.length + " changed" : scope.length + area);
-    visible("cancelBatch", batch);
-    visible("allOn", !batch);
-    visible("allOff", !batch);
-    byId("allOn").disabled = sending || !!batch || scope.every(slot => toggles[slot][1]);
-    byId("allOff").disabled = sending || !!batch || scope.every(slot => !toggles[slot][1]);
-  }
-
-  function endBatch() {
-    if (!batch) return;
-    clearTimeout(batch.timer);
-    batch = undefined;
-    updateControls();
-  }
-
-  function sendNext() {
-    const work = batch;
-    if (!work) return;
-    while (work.index < work.slots.length && toggles[work.slots[work.index]][1] === work.enabled) work.index++;
-    if (work.index === work.slots.length) return endBatch();
-    updateControls();
-    work.timer = setTimeout(() => {
-      if (batch !== work) return;
-      change({ kind: "set", slot: work.slots[work.index], enabled: work.enabled });
-    }, Math.max(0, nextChange - performance.now()));
-  }
-
-  function startBatch(enabled) {
-    if (owner || pending || sending || batch || scope.length < 2) return;
-    const slots = scope.filter(slot => toggles[slot][1] !== enabled);
-    if (!slots.length) return;
-    batch = { slots, index: 0, enabled };
-    sendNext();
-    byId("cancelBatch").focus({ preventScroll: true });
+  function ownerScopeControls() {
+    if (!owner) return;
+    const count = scope.length === toggles.length ? selected.size :
+      scope.reduce((total, slot) => total + Number(selected.has(toggles[slot][0])), 0);
+    byId("all").checked = count > 0 && count === scope.length;
+    byId("all").indeterminate = count > 0 && count < scope.length;
+    byId("all").disabled = pending || !scope.length;
   }
 
   function updateControls() {
-    bulkControls();
+    if (!owner && actionMenu.active()) {
+      actionMenu.setBusy(sending);
+      return;
+    }
+    ownerScopeControls();
     const count = toggles.length;
     text("toggleCount", owner ? selected.size + " of " + count :
       count ? toggles.reduce((sum, [, on]) => sum + Number(on), 0) + " on" : "");
@@ -130,16 +91,16 @@ const expressions = (() => {
     byId("share").disabled = pending || (editingList && (!live || add)) || (!add && !canApply());
     for (const item of pageItems) {
       if (item.folder) {
-        item.wedge.disabled = item.row.disabled = !!batch;
+        item.wedge.disabled = item.row.disabled = false;
         continue;
       }
       const [name, value] = toggles[item.slot];
       const checked = owner ? selected.has(name) : value;
       item.wedge.setAttribute("aria-checked", String(checked));
-      item.wedge.setAttribute("aria-disabled", String(pending || sending || !!batch));
+      item.wedge.setAttribute("aria-disabled", String(pending || sending));
       item.input.checked = checked;
-      item.input.disabled = pending || !!batch;
-      item.input.setAttribute("aria-disabled", String(pending || sending || !!batch));
+      item.input.disabled = pending;
+      item.input.setAttribute("aria-disabled", String(pending || sending));
       item.badge.hidden = !checked;
       if (!owner) item.state.textContent = value ? "On" : "Off";
       item.row.classList.toggle("on", checked);
@@ -148,7 +109,7 @@ const expressions = (() => {
 
   function toggle(slot) {
     const [name, value] = toggles[slot];
-    if (pending || sending || batch) return updateControls();
+    if (pending || sending) return updateControls();
     if (owner) {
       if (selected.has(name)) {
         selected.delete(name);
@@ -162,12 +123,13 @@ const expressions = (() => {
     }
   }
 
-  function words(text) {
-    return text.replace(/\\u([a-f0-9]{4})/gi, (_, hex) => String.fromCharCode(Number.parseInt(hex, 16)))
+  function words(value) {
+    return value.replace(/\\u([a-f0-9]{4})/gi, (_, hex) => String.fromCharCode(Number.parseInt(hex, 16)))
       .toLowerCase().replace(/[_/\\\s]+/g, " ").trim();
   }
 
   function collect(returnTo = "") {
+    if (!owner && actionMenu.active()) return actionMenu.filter();
     const filter = byId("toggleFilter").value.trim().toLowerCase();
     const query = words(filter);
     const groups = new Map();
@@ -200,7 +162,6 @@ const expressions = (() => {
   }
 
   function navigate(folder) {
-    if (batch) return;
     const returnTo = prefix.startsWith(folder) ? prefix : "";
     prefix = folder;
     byId("toggleFilter").value = "";
@@ -210,6 +171,7 @@ const expressions = (() => {
   }
 
   function back() {
+    if (!owner && actionMenu.active()) return actionMenu.back();
     navigate(prefix.slice(0, prefix.lastIndexOf("/", prefix.length - 2) + 1));
   }
 
@@ -312,7 +274,6 @@ const expressions = (() => {
   }
 
   function open(data, isOwner) {
-    endBatch();
     owner = isOwner;
     live = !!data.live;
     sharedAllToggles = !!data.allToggles && owner;
@@ -320,7 +281,7 @@ const expressions = (() => {
     sharedPublic = data.public || { share: false, add: false };
     if (owner) publicAvatars.set(data);
     pending = sending = false;
-    toggles = data.toggles;
+    toggles = data.toggles || [];
     shared = new Set(sharedAllToggles ? toggles.map(([name]) => name) : data.selected);
     selected = new Set(shared);
     prefix = "";
@@ -329,8 +290,6 @@ const expressions = (() => {
     byId("allowAvatars").checked = sharedAvatars;
     visible("access", owner);
     visible("shareBar", owner);
-    text("listTitle", owner ? "Share toggles" : "Toggles");
-    byId("toggleFilter").parentElement.hidden = !toggles.length;
     visible("scan", owner && !live && !context.saved);
     visible("signIn", owner && context.verified && !context.account && (!live || context.saved));
     text("signIn", sharedPublic.share ? "Sign in to use public avatars" :
@@ -338,20 +297,43 @@ const expressions = (() => {
     text("avatarHint", !context.verified ? "Sign in inside VRChat first" :
       sharedAvatars && !context.account ? "Saved uploads and purchases" :
       live && !context.saved && !context.account ? "Sign in before creating an invite" : "All uploads and purchases");
+
+    const useActionMenu = !owner && data.expressionMenu && data.expressionMenu.items?.length > 0;
+    byId("expressions").dataset.vrcMenu = String(useActionMenu);
+    byId("wheel").classList.toggle("vrc-wheel", useActionMenu);
+    if (useActionMenu) {
+      visible("selectAll", false);
+      text("listTitle", "Menu");
+      byId("toggleFilter").placeholder = "Search menu";
+      byId("toggleFilter").setAttribute("aria-label", "Search menu");
+      byId("toggleFilter").parentElement.hidden = false;
+      actionMenu.open(data.expressionMenu);
+      return;
+    }
+    actionMenu.reset();
+    text("listTitle", owner ? "Share toggles" : "Toggles");
+    byId("toggleFilter").placeholder = "Search toggles";
+    byId("toggleFilter").setAttribute("aria-label", "Search toggles");
+    byId("toggleFilter").parentElement.hidden = !toggles.length;
     collect();
   }
 
-  click("allOn", () => startBatch(true));
-  click("allOff", () => startBatch(false));
-  click("cancelBatch", endBatch);
   click("up", back);
   click("resetToggleSearch", () => {
     byId("toggleFilter").value = "";
     collect();
     byId("toggleFilter").focus();
   });
-  click("togglePrev", () => { page--; draw(); });
-  click("toggleNext", () => { page++; draw(); });
+  click("togglePrev", () => {
+    if (!owner && actionMenu.active()) return actionMenu.prevPage();
+    page--;
+    draw();
+  });
+  click("toggleNext", () => {
+    if (!owner && actionMenu.active()) return actionMenu.nextPage();
+    page++;
+    draw();
+  });
   byId("toggleFilter").addEventListener("input", () => collect());
   byId("all").addEventListener("change", () => {
     const checked = byId("all").checked;
@@ -371,7 +353,8 @@ const expressions = (() => {
   });
   byId("allowAvatars").addEventListener("change", updateControls);
   byId("wheel").addEventListener("keydown", event => {
-    const buttons = [...event.currentTarget.children];
+    const buttons = [...event.currentTarget.querySelectorAll(":scope > button")];
+    if (!buttons.length) return;
     const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[event.key];
     if ((event.key === "Backspace" || event.key === "Escape") && !byId("up").hidden) {
       event.preventDefault();
@@ -385,25 +368,25 @@ const expressions = (() => {
   return {
     open, choices, endsSession, refresh: updateControls,
     saving(value) { pending = value; updateControls(); },
-    busy(value) {
-      sending = value;
-      if (value) nextChange = performance.now() + 210;
-      updateControls();
-    },
-    endBatch,
-    completed(result) {
-      if (!batch) return;
-      if (result !== "updated") return endBatch();
-      batch.index++;
-      sendNext();
-    },
+    busy(value) { sending = value; updateControls(); },
     values(values) {
       if (values.length !== toggles.length) return;
       for (const [index, value] of values.entries()) toggles[index][1] = value;
       updateControls();
     },
+    paramValues(values) {
+      actionMenu.updateParamValues(values);
+    },
+    receiveIcon(slot, data) {
+      actionMenu.receiveIcon(slot, data);
+    },
+    loadIcons() {
+      actionMenu.loadIcons();
+    },
     reset() {
-      endBatch();
+      actionMenu.reset();
+      byId("expressions").dataset.vrcMenu = "false";
+      byId("wheel").classList.remove("vrc-wheel");
       toggles = entries = pageItems = scope = [];
       selected.clear();
       shared.clear();

@@ -1,4 +1,5 @@
 use super::super::{
+    menu,
     protocol::{Choice, Menu},
     remember::{Access, WRONG_USER},
 };
@@ -227,6 +228,17 @@ impl Sharing {
                 .position(|avatar| avatar.id == self.snapshot.id)
                 .and_then(|slot| u16::try_from(slot).ok())
         });
+        let loaded = menu::load_for_avatar(
+            &ui.store.menus_dir(),
+            &ui.log_dir,
+            ui.user.as_ref(),
+            &self.snapshot,
+            &self.selected,
+            self.all_toggles,
+        );
+        self.menu_params = loaded.menu.params.iter().map(|p| p.name.clone()).collect();
+        self.menu_icons = loaded.icons;
+        let expression_menu = (!loaded.menu.items.is_empty()).then_some(loaded.menu);
         getrandom::fill(&mut self.grant).map_err(|_| INVALID)?;
         let packet = if (self.library.is_some() || self.public.can_add())
             && matches!(update, Publish::Refresh)
@@ -235,6 +247,7 @@ impl Sharing {
                 grant: self.grant,
                 toggles,
                 current,
+                expression_menu,
             }
         } else {
             let mut menu = Menu {
@@ -243,6 +256,8 @@ impl Sharing {
                 current,
                 can_add: self.public.can_add(),
                 added: matches!(update, Publish::Edited { friend: true }),
+                avatars_pending: self.owned_enabled && !self.has_owned_library(),
+                expression_menu,
             };
             if let Some(library) = &self.library {
                 menu.avatars = library
@@ -259,11 +274,7 @@ impl Sharing {
             if !menu.valid() {
                 return Err(INVALID.into());
             }
-            if !self.remembered
-                && !menu.can_add
-                && menu.toggles.is_empty()
-                && menu.avatars.is_empty()
-            {
+            if !self.remembered && !menu.has_controls() {
                 return Err(match update {
                     Publish::Edited { .. } => "You removed the last shared avatar. Sharing ended.",
                     _ => "No controls left to share. Sharing ended.",
@@ -277,7 +288,7 @@ impl Sharing {
         };
         self.public.cancel();
         self.previews.cancel();
-        if matches!(self.pending, Some(Pending::Toggle(..))) {
+        if matches!(self.pending, Some(Pending::Toggle(..) | Pending::Param(..))) {
             self.pending = None;
         }
         self.revision += 1;

@@ -8,6 +8,7 @@ use super::{
 };
 use std::time::Duration;
 use tokio::time::{Instant, sleep_until};
+use vrctogether::osc::ParamValue;
 use zeroize::Zeroizing;
 
 const DECLINED: &str = "Your friend didn’t approve in time.";
@@ -40,6 +41,7 @@ async fn listen(mut channel: Channel, ui: &mut Interface, mut saved: bool) -> Re
     let mut deadline = Instant::now() + CONFIRM_LIMIT;
     let mut pending = None;
     let mut image = None;
+    let mut icon = None;
     loop {
         tokio::select! {
             () = sleep_until(deadline) => {
@@ -60,31 +62,59 @@ async fn listen(mut channel: Channel, ui: &mut Interface, mut saved: bool) -> Re
                         saved = true;
                         ui.emit(Event::Remembered)?;
                     }
-                    Packet::Access { grant, menu } if menu.valid() && (saved || menu.can_add || !menu.toggles.is_empty() || !menu.avatars.is_empty()) => {
+                    Packet::Access { grant, menu } if menu.valid() && (saved || menu.has_controls()) => {
                         if session.is_none() {
                             deadline = Instant::now() + DURATION;
                         }
                         pending = None;
                         image = None;
+                        icon = None;
                         revision += 1;
                         ui.emit(Event::Control { menu: menu.clone(), revision })?;
                         session = Some((menu, grant));
                     }
-                    Packet::Selection { grant, toggles, current } => {
+                    Packet::Selection { grant, toggles, current, expression_menu } => {
                         let (menu, key) = session.as_mut().ok_or(INVALID)?;
                         menu.toggles = toggles;
                         menu.current = current;
+                        menu.expression_menu = expression_menu;
                         if (menu.avatars.is_empty() && !menu.can_add) || !menu.valid_selection() {
                             return Err(INVALID.into());
                         }
                         *key = grant;
                         pending = None;
                         image = None;
+                        icon = None;
                         revision += 1;
-                        ui.emit(Event::Selection { toggles: menu.toggles.clone(), current, revision })?;
+                        ui.emit(Event::Selection {
+                            toggles: menu.toggles.clone(),
+                            current,
+                            expression_menu: menu.expression_menu.clone(),
+                            revision,
+                        })?;
                     }
                     Packet::Values { values } if session.as_ref().is_some_and(|(menu, _): &(Menu, _)| values.len() == menu.toggles.len()) => {
                         ui.emit(Event::Values { values })?;
+                    }
+                    Packet::ParamValues { values }
+                        if session.as_ref().is_some_and(|(menu, _): &(Menu, _)| {
+                            menu.expression_menu.as_ref().is_some_and(|m| {
+                                values.len() == m.params.len()
+                                    && values
+                                        .iter()
+                                        .zip(&m.params)
+                                        .all(|(v, p)| v.is_valid() && v.matches_type(p.value))
+                            })
+                        }) =>
+                    {
+                        if let Some((menu, _)) = session.as_mut()
+                            && let Some(expr) = menu.expression_menu.as_mut()
+                        {
+                            for (slot, value) in expr.params.iter_mut().zip(&values) {
+                                slot.value = *value;
+                            }
+                        }
+                        ui.emit(Event::ParamValues { values })?;
                     }
                     Packet::Feedback { result } if session.is_some() => {
                         pending = pending.filter(|_| matches!(result, Feedback::Changing)).map(|_| Instant::now());
@@ -94,13 +124,21 @@ async fn listen(mut channel: Channel, ui: &mut Interface, mut saved: bool) -> Re
                         image = None;
                         ui.emit(Event::Image { slot, jpeg, revision })?;
                     }
+                    Packet::MenuIcon { slot, data } if icon == Some(slot) && protocol::valid_icon(&data) => {
+                        icon = None;
+                        ui.emit(Event::MenuIcon { slot, data, revision })?;
+                    }
                     _ => return Err(INVALID.into()),
                 }
             }
             action = ui.actions.recv() => {
                 let action = action.ok_or(INVALID)?;
                 let Some((menu, grant)) = &session else { continue };
-                if matches!(action, Action::Preview { revision: rev, .. } if rev != revision) {
+                if matches!(
+                    action,
+                    Action::Preview { revision: rev, .. } | Action::MenuIcon { revision: rev, .. }
+                        if rev != revision
+                ) {
                     continue;
                 }
                 let adding = matches!(action, Action::AddPublic { revision: rev, .. } if menu.can_add && rev == revision);
@@ -108,16 +146,26 @@ async fn listen(mut channel: Channel, ui: &mut Interface, mut saved: bool) -> Re
                     ui.error(if adding { "Paste a VRChat avatar link or ID." } else { "The list changed. Choose again." })?;
                     continue;
                 };
-                if matches!(request.change, Change::Preview) {
-                    if image.is_some() {
-                        continue;
+                match request.change {
+                    Change::Preview => {
+                        if image.is_some() {
+                            continue;
+                        }
+                        image = Some(request.slot);
                     }
-                    image = Some(request.slot);
-                } else {
-                    if pending.is_some() {
-                        continue;
+                    Change::MenuIcon => {
+                        if icon.is_some() {
+                            continue;
+                        }
+                        icon = Some(request.slot);
                     }
-                    pending = Some(Instant::now());
+                    Change::SetParam(ParamValue::Float(_)) => {}
+                    _ => {
+                        if pending.is_some() {
+                            continue;
+                        }
+                        pending = Some(Instant::now());
+                    }
                 }
                 request.send(&mut channel).await?;
             }

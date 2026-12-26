@@ -2,6 +2,7 @@ mod permissions;
 
 use super::{
     catalog::{self, Account},
+    menu,
     previews::Previews,
     protocol::{
         self, Action, CONFIRM_LIMIT, Change, DURATION, Event, Feedback, Grant, INVALID, Interface,
@@ -16,15 +17,17 @@ use tokio::time::{Instant, sleep_until};
 use vrctogether::{
     api::{Avatar, Library, MAX_AVATARS},
     links::AvatarId,
-    osc::{self, Device, Endpoint, Snapshot},
+    osc::{self, Device, Endpoint, ParamValue, Snapshot},
 };
 
 const POLL: Duration = Duration::from_secs(1);
 const SWITCH_LIMIT: Duration = Duration::from_secs(30);
 const INPUT_GAP: Duration = Duration::from_millis(140);
+const FLOAT_GAP: Duration = Duration::from_millis(60);
 
 enum Pending {
     Toggle(String, bool, Instant),
+    Param(String, ParamValue, Instant),
     Avatar(AvatarId, Instant),
 }
 
@@ -42,10 +45,13 @@ struct Sharing {
     owned_enabled: bool,
     library: Option<Arc<Library>>,
     public: Roster,
+    menu_params: Vec<String>,
+    menu_icons: Vec<String>,
     grant: Grant,
     revision: u32,
     pending: Option<Pending>,
     next_write: Instant,
+    next_float: Instant,
     next_wear: Instant,
     refresh: Instant,
     previews: Previews,
@@ -65,10 +71,13 @@ impl Sharing {
             owned_enabled: false,
             library: None,
             public: Roster::open(ui, account).await,
+            menu_params: Vec::new(),
+            menu_icons: Vec::new(),
             grant: [0; 16],
             revision: 1,
             pending: None,
             next_write: now,
+            next_float: now,
             next_wear: now,
             refresh: now,
             previews: Previews::new(),
@@ -211,6 +220,34 @@ impl Sharing {
             let library = self.library.as_ref().ok_or(INVALID)?;
             return self.previews.request(library, channel, request.slot).await;
         }
+        if matches!(request.change, Change::MenuIcon) {
+            let data = self
+                .menu_icons
+                .get(index)
+                .filter(|raw| menu::valid_icon(raw))
+                .cloned()
+                .unwrap_or_default();
+            return Packet::MenuIcon {
+                slot: request.slot,
+                data,
+            }
+            .send(channel)
+            .await;
+        }
+        if let Change::SetParam(ParamValue::Float(value)) = request.change {
+            if now < self.next_float || matches!(self.pending, Some(Pending::Avatar(..))) {
+                return Ok(());
+            }
+            self.next_float = now + FLOAT_GAP;
+            let name = self.menu_params.get(index).ok_or(INVALID)?;
+            self.device.check(&self.snapshot.id).await?;
+            ui.permission.apply(|| {
+                self.device
+                    .set_param(&self.snapshot, name, ParamValue::Float(value))
+            })?;
+            self.refresh = Instant::now() + Duration::from_millis(120);
+            return Ok(());
+        }
         if self.pending.is_some() || self.public.busy() || now < self.next_write {
             return Self::reply(ui, channel, Feedback::Wait).await;
         }
@@ -243,6 +280,17 @@ impl Sharing {
                     Instant::now() + Duration::from_secs(2),
                 ));
             }
+            Change::SetParam(value) => {
+                let name = self.menu_params.get(index).ok_or(INVALID)?;
+                self.device.check(&self.snapshot.id).await?;
+                ui.permission
+                    .apply(|| self.device.set_param(&self.snapshot, name, value))?;
+                self.pending = Some(Pending::Param(
+                    name.clone(),
+                    value,
+                    Instant::now() + Duration::from_secs(2),
+                ));
+            }
             Change::Wear => {
                 let avatar = self
                     .library
@@ -266,7 +314,7 @@ impl Sharing {
                 ui.permission.apply(|| self.device.wear(&avatar.id))?;
                 return self.wearing(ui, channel, avatar.id.clone()).await;
             }
-            Change::Preview => return Err(INVALID.into()),
+            Change::Preview | Change::MenuIcon => return Err(INVALID.into()),
         }
         self.refresh = Instant::now() + Duration::from_millis(80);
         Ok(())
@@ -291,7 +339,10 @@ impl Sharing {
             self.refresh = Instant::now() + Duration::from_millis(500);
             return Ok(());
         }
-        if switched_avatar || !next.toggles.keys().eq(self.snapshot.toggles.keys()) {
+        if switched_avatar
+            || !next.toggles.keys().eq(self.snapshot.toggles.keys())
+            || !next.params.keys().eq(self.snapshot.params.keys())
+        {
             if switched_avatar
                 && self.library.is_none()
                 && !self.public.can_add()
@@ -326,6 +377,13 @@ impl Sharing {
             .selected
             .iter()
             .any(|n| next.toggles.get(n) != self.snapshot.toggles.get(n));
+        let params_changed = self.menu_params.iter().any(|n| {
+            match (next.params.get(n), self.snapshot.params.get(n)) {
+                (Some(a), Some(b)) => !a.approx_eq(*b),
+                (None, None) => false,
+                _ => true,
+            }
+        });
         self.snapshot = next;
         let result = match &self.pending {
             Some(Pending::Toggle(name, value, _))
@@ -333,12 +391,21 @@ impl Sharing {
             {
                 Some(Feedback::Updated)
             }
-            Some(Pending::Toggle(_, _, until) | Pending::Avatar(_, until))
-                if *until <= Instant::now() =>
+            Some(Pending::Param(name, value, _))
+                if self
+                    .snapshot
+                    .params
+                    .get(name)
+                    .is_some_and(|v| v.approx_eq(*value)) =>
             {
-                Some(Feedback::Unchanged)
+                Some(Feedback::Updated)
             }
-            Some(Pending::Toggle(..)) => {
+            Some(
+                Pending::Toggle(_, _, until)
+                | Pending::Param(_, _, until)
+                | Pending::Avatar(_, until),
+            ) if *until <= Instant::now() => Some(Feedback::Unchanged),
+            Some(Pending::Toggle(..) | Pending::Param(..)) => {
                 self.refresh = Instant::now() + Duration::from_millis(180);
                 None
             }
@@ -354,6 +421,14 @@ impl Sharing {
             ui.emit(Event::Values {
                 values: self.snapshot.toggles.values().copied().collect(),
             })?;
+        }
+        if !self.menu_params.is_empty() && (params_changed || result.is_some()) {
+            let values = self
+                .menu_params
+                .iter()
+                .map(|name| self.snapshot.params.get(name).copied().ok_or(osc::CHANGED))
+                .collect::<std::result::Result<_, _>>()?;
+            Packet::ParamValues { values }.send(channel).await?;
         }
         if let Some(feedback) = result {
             self.pending = None;

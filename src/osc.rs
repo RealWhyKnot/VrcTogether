@@ -1,11 +1,18 @@
-use crate::{config::is_unsafe_text_char, links::AvatarId, net::bounded};
+use crate::{
+    config::is_unsafe_text_char,
+    links::{AvatarId, UserId},
+    net::bounded,
+};
 use netstat2::{AddressFamilyFlags, ProtocolFlags, ProtocolSocketInfo, TcpState};
 use reqwest::{Client, redirect::Policy};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
     collections::BTreeMap,
+    fs::File,
+    io::Read,
     net::{Ipv4Addr, UdpSocket},
+    path::Path,
     time::Duration,
 };
 
@@ -14,6 +21,42 @@ pub const CHANGED: &str = "Your avatar changed. Choose its toggles again.";
 const UNREADABLE: &str = "Couldn’t read this avatar. Wait for it to load and try again.";
 const PREFIX: &str = "/avatar/parameters/";
 const MAX_QUERY: usize = 4 * 1024 * 1024;
+const MAX_LOCAL_AVATAR_DATA: u64 = 512 * 1024;
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", content = "value", rename_all = "camelCase")]
+pub enum ParamValue {
+    Bool(bool),
+    Int(i32),
+    Float(f32),
+}
+
+impl ParamValue {
+    pub fn matches_type(self, other: Self) -> bool {
+        matches!(
+            (self, other),
+            (Self::Bool(_), Self::Bool(_))
+                | (Self::Int(_), Self::Int(_))
+                | (Self::Float(_), Self::Float(_))
+        )
+    }
+
+    pub fn is_valid(self) -> bool {
+        match self {
+            Self::Bool(_) | Self::Int(_) => true,
+            Self::Float(v) => v.is_finite(),
+        }
+    }
+
+    pub fn approx_eq(self, other: Self) -> bool {
+        match (self, other) {
+            (Self::Bool(a), Self::Bool(b)) => a == b,
+            (Self::Int(a), Self::Int(b)) => a == b,
+            (Self::Float(a), Self::Float(b)) => (a - b).abs() < 0.002,
+            _ => false,
+        }
+    }
+}
 
 #[derive(Default)]
 pub struct Discovery {
@@ -139,21 +182,55 @@ impl Node {
         AvatarId::parse(self.scalar()?.as_str()?)
     }
 
-    fn collect(&self, values: &mut BTreeMap<String, bool>) -> Result<(), &'static str> {
+    fn collect(
+        &self,
+        toggles: &mut BTreeMap<String, bool>,
+        params: &mut BTreeMap<String, ParamValue>,
+    ) -> Result<(), &'static str> {
         if self.access == Some(3)
-            && matches!(self.kind.as_deref(), Some("T" | "F"))
             && let Some(name) = self
                 .path
                 .strip_prefix(PREFIX)
                 .filter(|name| valid_toggle(name))
-            && let Some(value) = self.scalar().and_then(boolean)
-            && (values.len() >= 8192 || values.insert(name.into(), value).is_some())
+            && let Some(scalar) = self.scalar()
         {
-            return Err(UNREADABLE);
+            match self.kind.as_deref() {
+                Some("T" | "F") => {
+                    if let Some(value) = boolean(scalar)
+                        && (toggles.len() >= 8192
+                            || toggles.insert(name.into(), value).is_some()
+                            || params.len() >= 8192
+                            || params
+                                .insert(name.into(), ParamValue::Bool(value))
+                                .is_some())
+                    {
+                        return Err(UNREADABLE);
+                    }
+                }
+                Some("i") => {
+                    if let Some(value) = integer(scalar)
+                        && (params.len() >= 8192
+                            || params.insert(name.into(), ParamValue::Int(value)).is_some())
+                    {
+                        return Err(UNREADABLE);
+                    }
+                }
+                Some("f") => {
+                    if let Some(value) = float_val(scalar)
+                        && (params.len() >= 8192
+                            || params
+                                .insert(name.into(), ParamValue::Float(value))
+                                .is_some())
+                    {
+                        return Err(UNREADABLE);
+                    }
+                }
+                _ => {}
+            }
         }
         if let Some(children) = &self.children {
             for child in children.values() {
-                child.collect(values)?;
+                child.collect(toggles, params)?;
             }
         }
         Ok(())
@@ -169,6 +246,89 @@ fn boolean(value: &Value) -> Option<bool> {
             _ => None,
         },
     }
+}
+
+fn integer(value: &Value) -> Option<i32> {
+    if let Some(v) = value.as_i64() {
+        return i32::try_from(v).ok();
+    }
+    if let Some(v) = value.as_u64() {
+        return i32::try_from(v).ok();
+    }
+    None
+}
+
+fn float_val(value: &Value) -> Option<f32> {
+    serde_json::from_value::<f32>(value.clone())
+        .ok()
+        .filter(|v| v.is_finite())
+}
+
+pub fn is_noise_param(name: &str) -> bool {
+    const SUFFIXES: &[&str] = &[
+        "_IsGrabbed",
+        "_IsPosed",
+        "_IsAnimated",
+        "_Angle",
+        "_Stretch",
+        "_Squish",
+        "/Latched",
+    ];
+    const PREFIXES: &[&str] = &[
+        "FT/v2/",
+        "v2/",
+        "VRCFaceBlend",
+        "VF_",
+        "VF ",
+        "__AAO_",
+        "GestureLeft",
+        "GestureRight",
+        "Velocity",
+        "Angular",
+        "Scale",
+    ];
+    matches!(
+        name,
+        "Upright" | "TrackingType" | "EyeLidLeft" | "EyeLidRight" | "VRMode"
+    ) || SUFFIXES.iter().any(|suffix| name.ends_with(suffix))
+        || PREFIXES.iter().any(|prefix| name.starts_with(prefix))
+}
+
+pub fn local_avatar_params(
+    log_dir: &Path,
+    user: &UserId,
+    avatar: &AvatarId,
+) -> Option<Vec<String>> {
+    #[derive(Deserialize)]
+    struct SavedEntry {
+        name: String,
+    }
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct SavedData {
+        #[serde(default)]
+        animation_parameters: Vec<SavedEntry>,
+    }
+    let path = log_dir
+        .join("LocalAvatarData")
+        .join(user.as_str())
+        .join(avatar.as_str());
+    let file = File::open(path).ok()?;
+    let mut raw = Vec::new();
+    file.take(MAX_LOCAL_AVATAR_DATA + 1)
+        .read_to_end(&mut raw)
+        .ok()?;
+    if raw.len() > usize::try_from(MAX_LOCAL_AVATAR_DATA).ok()? {
+        return None;
+    }
+    let parsed: SavedData = serde_json::from_slice(&raw).ok()?;
+    let names: Vec<String> = parsed
+        .animation_parameters
+        .into_iter()
+        .map(|entry| entry.name)
+        .filter(|name| valid_toggle(name))
+        .collect();
+    (!names.is_empty()).then_some(names)
 }
 
 pub fn valid_toggle(name: &str) -> bool {
@@ -211,6 +371,7 @@ pub fn valid_toggle(name: &str) -> bool {
 pub struct Snapshot {
     pub id: AvatarId,
     pub toggles: BTreeMap<String, bool>,
+    pub params: BTreeMap<String, ParamValue>,
 }
 
 pub struct Device {
@@ -278,13 +439,18 @@ impl Device {
             _ => return Err(UNREADABLE),
         };
         let mut toggles = BTreeMap::new();
+        let mut params = BTreeMap::new();
         if let Some(parameters) = parameters {
             if parameters.path != "/avatar/parameters" {
                 return Err(UNREADABLE);
             }
-            parameters.collect(&mut toggles)?;
+            parameters.collect(&mut toggles, &mut params)?;
         }
-        Ok(Snapshot { id, toggles })
+        Ok(Snapshot {
+            id,
+            toggles,
+            params,
+        })
     }
 
     pub async fn check(&self, avatar: &AvatarId) -> Result<(), &'static str> {
@@ -301,6 +467,34 @@ impl Device {
         let mut bytes = Vec::with_capacity(PREFIX.len() + name.len() + 8);
         push_string(&mut bytes, &format!("{PREFIX}{name}"));
         push_string(&mut bytes, if enabled { ",T" } else { ",F" });
+        self.send(&bytes)
+    }
+
+    pub fn set_param(
+        &self,
+        snapshot: &Snapshot,
+        name: &str,
+        value: ParamValue,
+    ) -> Result<(), &'static str> {
+        let Some(existing) = snapshot.params.get(name) else {
+            return Err(CHANGED);
+        };
+        if !existing.matches_type(value) || !value.is_valid() || !valid_toggle(name) {
+            return Err(CHANGED);
+        }
+        let mut bytes = Vec::with_capacity(PREFIX.len() + name.len() + 12);
+        push_string(&mut bytes, &format!("{PREFIX}{name}"));
+        match value {
+            ParamValue::Bool(enabled) => push_string(&mut bytes, if enabled { ",T" } else { ",F" }),
+            ParamValue::Int(v) => {
+                push_string(&mut bytes, ",i");
+                bytes.extend_from_slice(&v.to_be_bytes());
+            }
+            ParamValue::Float(v) => {
+                push_string(&mut bytes, ",f");
+                bytes.extend_from_slice(&v.to_be_bytes());
+            }
+        }
         self.send(&bytes)
     }
 

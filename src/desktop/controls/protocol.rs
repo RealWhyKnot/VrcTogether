@@ -1,10 +1,15 @@
-use super::{remember::Store, transport::Channel};
+use super::{
+    menu::{self, ExpressionMenu},
+    remember::Store,
+    transport::Channel,
+};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use image::{ImageFormat, ImageReader};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::HashSet,
     io::Cursor,
+    path::PathBuf,
     sync::{Arc, Mutex},
     time::Duration,
 };
@@ -17,7 +22,7 @@ use vrctogether::{
     api::MAX_AVATARS,
     config::is_unsafe_text_char,
     links::{AvatarId, UserId},
-    osc::valid_toggle,
+    osc::{ParamValue, valid_toggle},
 };
 
 pub(super) type Result<Value> = std::result::Result<Value, String>;
@@ -101,11 +106,20 @@ pub(crate) enum Action {
         enabled: bool,
         revision: u32,
     },
+    SetParam {
+        slot: u16,
+        value: ParamValue,
+        revision: u32,
+    },
     Wear {
         slot: u16,
         revision: u32,
     },
     Preview {
+        slot: u16,
+        revision: u32,
+    },
+    MenuIcon {
         slot: u16,
         revision: u32,
     },
@@ -131,6 +145,18 @@ pub(super) struct Menu {
     pub can_add: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub added: bool,
+    #[serde(
+        default,
+        rename = "avatarsPending",
+        skip_serializing_if = "std::ops::Not::not"
+    )]
+    pub avatars_pending: bool,
+    #[serde(
+        default,
+        rename = "expressionMenu",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub expression_menu: Option<ExpressionMenu>,
 }
 
 impl Menu {
@@ -144,6 +170,20 @@ impl Menu {
                 .toggles
                 .iter()
                 .all(|(name, _)| valid_toggle(name) && seen.insert(name))
+            && self
+                .expression_menu
+                .as_ref()
+                .is_none_or(ExpressionMenu::valid)
+    }
+
+    pub fn has_controls(&self) -> bool {
+        self.can_add
+            || !self.toggles.is_empty()
+            || !self.avatars.is_empty()
+            || self
+                .expression_menu
+                .as_ref()
+                .is_some_and(|m| !m.items.is_empty())
     }
 
     pub fn valid(&self) -> bool {
@@ -189,9 +229,18 @@ pub(super) enum Packet {
         grant: Grant,
         toggles: Vec<(String, bool)>,
         current: Option<u16>,
+        #[serde(
+            default,
+            rename = "expressionMenu",
+            skip_serializing_if = "Option::is_none"
+        )]
+        expression_menu: Option<ExpressionMenu>,
     },
     Values {
         values: Vec<bool>,
+    },
+    ParamValues {
+        values: Vec<ParamValue>,
     },
     Feedback {
         result: Feedback,
@@ -199,6 +248,10 @@ pub(super) enum Packet {
     Image {
         slot: u16,
         jpeg: String,
+    },
+    MenuIcon {
+        slot: u16,
+        data: String,
     },
 }
 
@@ -248,10 +301,19 @@ pub(super) enum Event {
     Selection {
         toggles: Vec<(String, bool)>,
         current: Option<u16>,
+        #[serde(
+            default,
+            rename = "expressionMenu",
+            skip_serializing_if = "Option::is_none"
+        )]
+        expression_menu: Option<ExpressionMenu>,
         revision: u32,
     },
     Values {
         values: Vec<bool>,
+    },
+    ParamValues {
+        values: Vec<ParamValue>,
     },
     Feedback {
         result: Feedback,
@@ -259,6 +321,11 @@ pub(super) enum Event {
     Image {
         slot: u16,
         jpeg: String,
+        revision: u32,
+    },
+    MenuIcon {
+        slot: u16,
+        data: String,
         revision: u32,
     },
     Error {
@@ -274,6 +341,7 @@ pub(super) struct Interface {
     pub events: mpsc::Sender<Event>,
     pub permission: Revocation,
     pub store: Store,
+    pub log_dir: PathBuf,
     pub user: Option<UserId>,
 }
 
@@ -293,8 +361,10 @@ impl Interface {
 
 pub(super) enum Change {
     Set(bool),
+    SetParam(ParamValue),
     Wear,
     Preview,
+    MenuIcon,
     AddPublic(AvatarId),
 }
 
@@ -313,8 +383,12 @@ impl Request {
             Change::Wear => 2,
             Change::Preview => 3,
             Change::AddPublic(_) => 4,
+            Change::SetParam(ParamValue::Bool(enabled)) => 6 + u8::from(enabled),
+            Change::SetParam(ParamValue::Int(_)) => 8,
+            Change::SetParam(ParamValue::Float(_)) => 9,
+            Change::MenuIcon => 10,
         };
-        bytes[17..].copy_from_slice(&self.slot.to_be_bytes());
+        bytes[17..19].copy_from_slice(&self.slot.to_be_bytes());
         bytes
     }
 
@@ -328,6 +402,29 @@ impl Request {
             0 | 1 => Change::Set(*kind == 1),
             2 => Change::Wear,
             3 => Change::Preview,
+            6 | 7 => Change::SetParam(ParamValue::Bool(*kind == 7)),
+            8 | 9 => {
+                let tail = tokio::time::timeout(Duration::from_secs(2), channel.receive())
+                    .await
+                    .map_err(|_| INVALID)??;
+                let [a, b, c, d, pad @ .., 11, hi2, lo2] = tail.as_slice() else {
+                    return Err(INVALID.into());
+                };
+                if *hi2 != *hi || *lo2 != *lo || pad != [0; 12] {
+                    return Err(INVALID.into());
+                }
+                let raw = [*a, *b, *c, *d];
+                if *kind == 8 {
+                    Change::SetParam(ParamValue::Int(i32::from_be_bytes(raw)))
+                } else {
+                    let v = f32::from_be_bytes(raw);
+                    if !v.is_finite() {
+                        return Err(INVALID.into());
+                    }
+                    Change::SetParam(ParamValue::Float(v))
+                }
+            }
+            10 => Change::MenuIcon,
             4 if slot == 0 => {
                 let tail = tokio::time::timeout(Duration::from_secs(2), channel.receive())
                     .await
@@ -373,6 +470,10 @@ pub(super) fn valid_preview(data: &str) -> bool {
             }))
 }
 
+pub(super) fn valid_icon(data: &str) -> bool {
+    menu::valid_icon(data)
+}
+
 pub(super) fn command(action: Action, menu: &Menu, revision: u32, grant: Grant) -> Option<Request> {
     let (slot, change) = match action {
         Action::AddPublic {
@@ -387,6 +488,20 @@ pub(super) fn command(action: Action, menu: &Menu, revision: u32, grant: Grant) 
             revision: rev,
         } if rev == revision && usize::from(slot) < menu.toggles.len() => {
             (slot, Change::Set(enabled))
+        }
+        Action::SetParam {
+            slot,
+            value,
+            revision: rev,
+        } if rev == revision
+            && value.is_valid()
+            && menu
+                .expression_menu
+                .as_ref()
+                .and_then(|m| m.params.get(usize::from(slot)))
+                .is_some_and(|p| p.value.matches_type(value)) =>
+        {
+            (slot, Change::SetParam(value))
         }
         Action::Wear {
             slot,
@@ -408,6 +523,10 @@ pub(super) fn command(action: Action, menu: &Menu, revision: u32, grant: Grant) 
         {
             (slot, Change::Preview)
         }
+        Action::MenuIcon {
+            slot,
+            revision: rev,
+        } if rev == revision && menu.expression_menu.is_some() => (slot, Change::MenuIcon),
         _ => return None,
     };
     Some(Request {
@@ -420,13 +539,30 @@ pub(super) fn command(action: Action, menu: &Menu, revision: u32, grant: Grant) 
 impl Request {
     pub async fn send(&self, channel: &mut Channel) -> Result<()> {
         channel.send(&self.encode()).await?;
-        if let Change::AddPublic(id) = &self.change {
-            let uuid = Uuid::try_parse(id.as_str().strip_prefix("avtr_").ok_or(INVALID)?)
-                .map_err(|_| INVALID)?;
-            let mut tail = [0; 19];
-            tail[..16].copy_from_slice(uuid.as_bytes());
-            tail[16] = 5;
-            channel.send(&tail).await?;
+        match &self.change {
+            Change::AddPublic(id) => {
+                let uuid = Uuid::try_parse(id.as_str().strip_prefix("avtr_").ok_or(INVALID)?)
+                    .map_err(|_| INVALID)?;
+                let mut tail = [0; 19];
+                tail[..16].copy_from_slice(uuid.as_bytes());
+                tail[16] = 5;
+                channel.send(&tail).await?;
+            }
+            Change::SetParam(ParamValue::Int(v)) => {
+                let mut tail = [0; 19];
+                tail[..4].copy_from_slice(&v.to_be_bytes());
+                tail[16] = 11;
+                tail[17..19].copy_from_slice(&self.slot.to_be_bytes());
+                channel.send(&tail).await?;
+            }
+            Change::SetParam(ParamValue::Float(v)) => {
+                let mut tail = [0; 19];
+                tail[..4].copy_from_slice(&v.to_be_bytes());
+                tail[16] = 11;
+                tail[17..19].copy_from_slice(&self.slot.to_be_bytes());
+                channel.send(&tail).await?;
+            }
+            _ => {}
         }
         Ok(())
     }

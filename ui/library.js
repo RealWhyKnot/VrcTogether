@@ -17,6 +17,7 @@ const library = (() => {
   let page = 0;
   let loading;
   let busy = false;
+  let avatarsPending = false;
 
   function listView() {
     return byId("grid").classList.contains("rows");
@@ -113,8 +114,10 @@ const library = (() => {
     grid.replaceChildren(...group.map(tile));
     visible("grid", group.length);
     visible("noAvatars", !group.length);
-    byId("noAvatars").querySelector("use").setAttribute("href", avatars.length ? "#glyph-search" : "#glyph-globe");
-    text("emptyLibrary", avatars.length ? "No matching avatars" : "No public avatars yet");
+    byId("noAvatars").querySelector("use").setAttribute("href", avatars.length ? "#glyph-search" : avatarsPending ? "#glyph-book-user" : "#glyph-globe");
+    text("emptyLibrary", avatars.length ? "No matching avatars" : avatarsPending ? "Waiting for avatar list" : "No public avatars yet");
+    visible("emptyLibraryHint", !avatars.length && avatarsPending);
+    text("emptyLibraryHint", !avatars.length && avatarsPending ? "Your friend needs to sign in to VRC Together once to load owned avatars." : "");
     visible("resetAvatarSearch", !!avatars.length);
     paginate("avatar", page, Math.ceil(matches.length / size));
     select(group.includes(selected) ? selected : group[0] ?? current);
@@ -150,6 +153,7 @@ const library = (() => {
 
   function reset() {
     avatars = [];
+    avatarsPending = false;
     current = selected = loading = undefined;
     matches = [];
     tiles.clear();
@@ -167,7 +171,8 @@ const library = (() => {
   function open(menu, keep) {
     if (!keep) {
       reset();
-      if (!menu.avatars.length && !menu.canAdd) return;
+      avatarsPending = !!menu.avatarsPending;
+      if (!menu.avatars.length && !menu.canAdd && !avatarsPending) return;
       avatars = menu.avatars;
     }
     loading = undefined;

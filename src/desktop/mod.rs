@@ -86,7 +86,7 @@ impl Controller {
         Self {
             app,
             config_path,
-            log_dir,
+            log_dir: log_dir.clone(),
             cfg: Settings::default(),
             config_error: None,
             startup,
@@ -100,7 +100,7 @@ impl Controller {
             session: Session::default(),
             pending_action: None,
             auth,
-            controls: controls::Controls::new(&dir, updates.agent()),
+            controls: controls::Controls::new(&dir, log_dir, updates.agent()),
             directory: Vec::new(),
             directory_loaded: false,
             directory_fetched: None,
@@ -315,7 +315,7 @@ pub fn run() {
                 )
                 && let Some(controls) = window.try_state::<controls::Controls>()
             {
-                controls.stop(window.app_handle());
+                controls.stop_closing();
             }
             if window.label() == "main"
                 && let WindowEvent::CloseRequested { api, .. } = event

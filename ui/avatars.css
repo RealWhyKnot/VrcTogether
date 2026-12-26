@@ -73,13 +73,19 @@ svg:not(.symbols) {
   border-bottom: 2px solid var(--rule);
 }
 .bar h1 { font-size: 1.25rem; flex-shrink: 0; }
-.bar button { margin-inline-start: auto; }
+.bar-end {
+  display: flex;
+  align-items: center;
+  gap: var(--gap);
+  margin-inline-start: auto;
+  flex-shrink: 0;
+}
+.bar-end:has(> :not([hidden])) { display: flex; }
 .clip { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 #identity, #sessionLeft { color: var(--muted); }
 #identity:empty { display: none; }
 #sessionLeft { padding-left: max(1em, var(--space)); border-left: 2px solid var(--edge); flex: none; font-variant-numeric: tabular-nums; }
 #stop { background: transparent; }
-#forget:not([hidden]) + #stop { margin-inline-start: 0; }
 #forget { color: var(--text); }
 #forget:hover { color: var(--danger); }
 .persistent { width: 100%; justify-content: space-between; text-align: left; }
@@ -165,10 +171,29 @@ body:has(.forget-dialog[open]) :is(.bar button, main > section, #tabs, #message)
 .pager { justify-content: center; color: var(--muted); gap: 6px; flex: none; }
 .pager span { min-width: 4em; text-align: center; }
 .pager button, #up { background: var(--panel); border: 1px solid var(--rule); }
-#tabs { justify-content: center; padding: 8px; background: var(--surface); border-top: 2px solid var(--rule); }
-#tabs button { background: transparent; border-color: transparent; color: var(--muted); min-width: 8.75rem; }
-#tabs button[aria-pressed=true] { color: var(--text); background: var(--highlight); box-shadow: var(--inset); }
-#tabs button:hover { background: var(--hover); }
+#tabs {
+  gap: 4px;
+  padding: 0;
+  margin-inline-start: 12px;
+  background: transparent;
+  border: 0;
+  flex-shrink: 0;
+}
+#tabs button {
+  background: var(--canvas);
+  border: 1px solid var(--rule);
+  color: var(--muted);
+  min-height: var(--control);
+  padding-inline: 14px;
+  min-width: 0;
+  white-space: nowrap;
+}
+#tabs button[aria-pressed=true] {
+  color: var(--text);
+  background: var(--highlight);
+  border-color: var(--edge);
+}
+#tabs button:hover { background: var(--hover); color: var(--text); }
 #message {
   position: fixed;
   top: 70px;
@@ -189,13 +214,21 @@ body:has(.forget-dialog[open]) :is(.bar button, main > section, #tabs, #message)
   .bar { min-height: 50px; padding-block: 6px; }
   .bar h1 { font-size: var(--title); }
   .intro { padding: 24px 16px; }
-  #tabs { padding: 4px; }
+  #tabs { margin-inline-start: 4px; }
+  #tabs button { padding-inline: 10px; }
   #message { top: 56px; }
+}
+@media (max-width: 46rem) {
+  .bar > img, #sessionLeft { display: none; }
+  .bar { gap: 8px; padding-inline: 12px; }
+  #tabs { margin-inline-start: 8px; }
+  #tabs button { padding-inline: 12px; }
 }
 @media (max-width: 35rem) {
   .welcome, .connection-dialog[open] { grid-template-columns: 1fr; }
   .connection-dialog .intro, #saved .intro { min-height: auto; }
   #identity, .bar > img { display: none; }
   .bar { flex-wrap: wrap; overflow-y: auto; scrollbar-gutter: stable; flex: none; }
-  #tabs button { flex: 1; min-width: 0; white-space: normal; padding-inline: 4px; }
+  #tabs { order: 3; width: 100%; margin-inline-start: 0; }
+  #tabs button { flex: 1; min-width: 0; padding-inline: 8px; }
 }
