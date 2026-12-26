@@ -37,7 +37,7 @@ You can also [build from source](#build-from-source).
 | Redirect Go Home | When you press Go Home in VRChat and your normal home finishes loading, VRC Together sends the shared home link to VRChat so you can confirm the move. |
 | Party roster | Save up to 24 friends by profile link or `usr_` ID and check who is active for the current session. |
 | Open party invites | Watches VRChat's log for incoming invites from anyone checked on your party board and opens them in VRChat automatically. |
-| [Avatar controls](docs/setup.md#share-avatar-controls) | Let one friend use all or some of the OSC toggles on your avatar. Sign in to let them switch between your uploads and purchases. |
+| [Avatar controls](docs/setup.md#share-avatar-controls) | Choose which OSC toggles a friend can use. Once you sign in, you can also let them switch between your uploads and purchases. |
 | Steam launch options | Optional setting that backs up Steam's `localconfig.vdf` and points VRChat's launch link at your shared home once Steam and games are idle. |
 
 ## Get started
@@ -73,7 +73,7 @@ Check the [setup guide](docs/setup.md) for link formats, Steam backup recovery, 
 
 ## Security
 
-If you share your avatar, `whyknot.dev` relays messages between your PCs. Only the two apps can read them. You both have to opt in for the controls to reopen next time. The app collects no analytics.
+Avatar controls use end-to-end encryption. The relay at `whyknot.dev` sees both IP addresses, when you connect and how much data you send. The app collects no analytics.
 
 Sign-in talks directly to VRChat's API over TLS 1.2+ with redirects turned off, using your username and password with two-factor verification or a QR device code. Selecting **Open browser** on a QR code opens `https://vrchat.com/home/device` in your default browser rather than an embedded login WebView. The main window only loads `tauri.localhost`. Your VRChat auth and two-factor cookies stay inside `reqwest`'s in-memory cookie jar and never touch disk.
 

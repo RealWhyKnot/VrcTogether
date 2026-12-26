@@ -2,7 +2,7 @@
 
 ## 0.1.0 · Unreleased
 
-- Added an Avatar controls window for sharing selected OSC toggles and switching between uploaded and purchased avatars. Both people can opt in to reconnect across sessions.
+- Added an Avatar controls window. You can share OSC toggles with a friend, let them switch between your uploads and purchases, and choose together whether to reconnect next time.
 - Combined the shared home and friend invite tools in one Rust app for Windows.
 - Added a party board with up to 24 saved friends, per-session active toggles, sequential rate-limited party invite waves with live per-member status, and single-member quick invites.
 - Added a searchable VRChat friends picker (in-VRChat friends first) alongside manual profile URL and user ID entry.

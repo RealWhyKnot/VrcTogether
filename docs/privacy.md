@@ -11,7 +11,7 @@ You’ll find the app’s files under `%LOCALAPPDATA%\app.vrctogether.desktop`.
 - `settings.json` contains your saved party members’ user IDs, active toggles, local labels, the shared home link, and your switches. A pending Steam change also records the Steam account number.
 - If you choose **Repair**, the app keeps the original damaged file as `settings.invalid-<id>.json`.
 - `desktop.log` contains short status and error messages. The app rotates it at about 64 KB and keeps one previous file.
-- `avatar-link.bin` only appears if you both check **Remember this friend**. Each PC keeps a copy of the pairing key, encrypted for the Windows user who saved it. If you’re sharing your avatar, your file also contains your VRChat user ID and the switches you picked for each avatar. Sharing avatar changes adds the IDs, names and thumbnail links for your uploads and purchases.
+- If you both check **Remember this friend**, each PC saves a pairing key in `avatar-link.bin`. Windows encrypts the file for the current user. On the wearer’s PC, it also holds their VRChat user ID and the switches they shared for each avatar. If they allow avatar changes, it includes the IDs, names and thumbnail links for their uploads and purchases.
 - If you click **Forget friend** while another program has the file locked, you may see an empty `avatar-link.revoked` beside it. The app won’t use a pairing key while that file is there.
 - Windows WebView2 can create local browser data for the app windows.
 
@@ -25,7 +25,7 @@ Home links may include private instance details. Anyone with access to your Wind
 
 The two PCs encrypt messages end to end. The relay at `whyknot.dev` sees both IP addresses, when you connect and how much data you send. It pairs the two connections by a room ID derived from the key. If you remember a friend, you’ll use the same room ID next time.
 
-Your VRChat login and invite code stay off the relay. Keep in mind that Windows can sync your clipboard. Anyone who gets the code can ask to join, so check the six digits with your friend before you let them in.
+The relay doesn’t receive your VRChat login or invite code. Windows can sync your clipboard, and anyone with the code can ask to join. Compare the six digits with your friend before you let them in.
 
 **Updates.** Signed release builds contact GitHub for a version file and download newer installers from GitHub’s release service. Turn off **Automatic updates** in Settings to stop scheduled checks. Manual checks still work.
 

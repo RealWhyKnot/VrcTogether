@@ -38,28 +38,26 @@ If a QR code expires, select **Get new code**. If VRChat asks you to wait, let t
 
 ## Share avatar controls
 
-Both people need VRC Together. Only the person wearing the avatar needs VRChat running.
+Run VRC Together on both PCs. Only the person wearing the avatar needs VRChat open.
 
 <img src="assets/avatar-controls.png" width="840" alt="Avatar controls with Glasses, Hoodie, and Headphones selected on the wheel and in the list">
 
 1. In VRChat’s [Action Menu](https://docs.vrchat.com/docs/osc-overview), turn on **OSC → Enabled**. Open **Avatars** in VRC Together or **Avatar controls** from the tray.
 2. Pick switches on the wheel or in the list. **All toggles** includes every page and folder on this avatar, even during a search. To share avatar switching too, sign in to the same VRChat account and turn on **Allow avatar changes**.
-3. Select **Create invite** and send the code privately. It expires in five minutes. Your friend opens **Join a friend**, pastes the code, and selects **Join**.
-4. You’ll each see a six-digit number. Have your friend read theirs back to you. If it matches yours, click **Allow control**. A different number means you should cancel and send a fresh invite.
+3. Select **Create invite** and send the code privately. It expires in five minutes. Your friend opens **Join a friend** and pastes the code. If you want to reconnect next time, have them check **Remember this friend** before they click **Join**.
+4. Compare the six digits on both screens. If they differ, cancel and send a fresh invite. If they match and your friend requested automatic reconnection, you can check **Remember this friend** too. Click **Allow control** to start.
 
 In **Expressions**, your friend can flip one switch or use **All on** and **All off**. Those buttons affect every page in the open folder or search results. **Stop** cancels the remaining changes.
 
 For a different avatar, open **Avatars**, pick an upload or purchase and click **Change Into Avatar**. If both avatars have a switch called Hat, sharing Hat on the first one doesn’t share it on the second. The person wearing the avatar can pick new switches and click **Apply changes**.
 
-The wheel shows [on/off parameters](https://docs.vrchat.com/docs/osc-avatar-parameters) that VRChat lets the app read and write. Folders follow parameter names. Custom menu art, sliders, and 3D previews aren’t available through OSC. If you changed avatars before creating the invite, select **Refresh avatar toggles**.
+The wheel groups [on/off parameters](https://docs.vrchat.com/docs/osc-avatar-parameters) by their OSC paths. VRC Together shares only switches it can read and write. It skips numeric controls such as sliders. OSC doesn’t include custom menu artwork or 3D previews. If you change avatars before creating an invite, select **Refresh avatar toggles**.
 
 ### Keep a friend connected
 
-If you just want to try it out, leave **Remember this friend** off. You’ll have up to an hour together. Closing either Avatar controls window ends the session.
+If either of you leaves **Remember this friend** off, access lasts up to one hour. Closing either Avatar controls window ends the session early.
 
-For a regular partner, check **Remember this friend** on both PCs. Whoever’s joining checks it before **Join**. The person wearing the avatar checks it before **Allow control**. Each Windows profile has room for one saved friend.
-
-After that, you can both quit VRC Together and come back another day. Run the app on both PCs and start VRChat on the same account you used to share your avatar. With OSC enabled, your friend’s controls open automatically. They get the switches you picked for that avatar.
+If you both opt in, VRC Together remembers one friend per Windows profile. Next time, run the app on both PCs and start VRChat on the same account with OSC enabled. The controls reopen automatically with the switches you picked for that avatar.
 
 If you allowed [avatar changes](https://docs.vrchat.com/docs/vrchat-202542), your friend can still pick from your last saved list of uploads and purchases. Sign back in to VRC Together to refresh that list.
 
