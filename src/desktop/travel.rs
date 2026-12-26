@@ -1,6 +1,5 @@
 use super::{Controller, platform};
 use std::{collections::VecDeque, time::Duration};
-use sysinfo::System;
 use tokio::time::{Instant, sleep};
 use vrctogether::{
     api::{Failure, Invite},
@@ -353,11 +352,11 @@ impl Controller {
         };
         self.feedback = None;
         self.opening.start(async move {
-            let mut system = System::new();
+            let mut processes = platform::ProcessMonitor::default();
             let url = link.url();
             for wait in [delay, 1500] {
                 sleep(Duration::from_millis(wait)).await;
-                if platform::processes(&mut system).0 != Some(game) {
+                if processes.refresh()?.0 != Some(game) {
                     return Err("VRChat closed.");
                 }
                 if pipe::write_checked(pipe::VRCHAT, &url, Duration::from_millis(2500), |client| {

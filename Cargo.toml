@@ -2,7 +2,7 @@
 name = "vrctogether"
 version = "0.1.0"
 edition = "2024"
-rust-version = "1.95"
+rust-version = "1.97"
 license = "GPL-3.0-or-later"
 description = "Shared homes and party invites for VRChat on Windows"
 publish = false
@@ -11,14 +11,14 @@ publish = false
 tauri-build = { version = "2.8", features = [] }
 
 [dependencies]
-base64 = "0.22"
+base64 = "0.23"
 futures-util = "0.3"
 qrcode = { version = "0.15", default-features = false }
 reqwest = { version = "0.13", default-features = false, features = ["rustls", "cookies", "json", "stream", "system-proxy"] }
 semver = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-sysinfo = { version = "0.39", default-features = false, features = ["system"] }
+sysinfo = { version = "0.40", default-features = false, features = ["system"] }
 tauri = { version = "2.13", features = ["image-png", "tray-icon"] }
 tauri-plugin-autostart = "2.7"
 tauri-plugin-single-instance = "2.5"
@@ -27,11 +27,11 @@ tempfile = "3"
 tokio = { version = "1", features = ["fs", "io-util", "macros", "net", "process", "sync", "time"] }
 url = "2"
 uuid = { version = "1", features = ["v4"] }
-windows-registry = "0.6"
-windows-sys = { version = "0.61", features = ["Win32_System_Pipes", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+windows-registry = "0.101"
+windows-sys = { version = "0.101", features = ["Win32_System_Pipes", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 
 [dev-dependencies]
-minisign = "0.10"
+minisign = "0.11"
 
 [lints.rust]
 unknown_lints = "deny"

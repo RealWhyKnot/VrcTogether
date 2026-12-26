@@ -180,9 +180,7 @@ impl Controller {
             }
             Command::CheckUpdate => return self.updates.check(&self.app),
             Command::InstallUpdate => {
-                if self.steam.busy() || platform::processes(&mut self.system).0.is_some() {
-                    return Err("Close VRChat and finish Steam changes first.");
-                }
+                self.require_idle()?;
                 if !self.updates.staged() {
                     return Err("Check for updates first.");
                 }
@@ -273,6 +271,13 @@ impl Controller {
             .ok_or("Choose a home instance first.")
     }
 
+    fn require_idle(&mut self) -> Result<(), &'static str> {
+        if self.steam.busy() || self.processes.refresh()?.0.is_some() {
+            return Err("Close VRChat and finish Steam changes first.");
+        }
+        Ok(())
+    }
+
     pub(super) async fn finish_exit(&mut self, exit: Exit) {
         self.session.auto_invite = false;
         self.cancel_travel();
@@ -287,19 +292,19 @@ impl Controller {
             let result = self.auth.job.finish().await;
             self.auth.complete(result);
         }
-        let idle = platform::processes(&mut self.system).0.is_none();
         match exit {
             Exit::Update => {
-                if !idle {
-                    self.note("Close VRChat to finish the update.", true);
-                } else if let Err(e) = self.updates.install(true) {
+                if let Err(e) = self
+                    .require_idle()
+                    .and_then(|()| self.updates.install(true))
+                {
                     self.note(e, true);
                 }
             }
             Exit::Quit => {
                 if self.cfg.auto_updates
                     && self.updates.staged()
-                    && idle
+                    && self.require_idle().is_ok()
                     && let Err(e) = self.updates.install(false)
                 {
                     self.log("WARN", e);

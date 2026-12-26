@@ -22,18 +22,42 @@ pub struct Game {
     pub since: SystemTime,
 }
 
-pub fn processes(system: &mut System) -> (Option<Game>, bool) {
-    system.refresh_processes_specifics(
-        ProcessesToUpdate::All,
-        true,
-        ProcessRefreshKind::nothing().without_tasks(),
-    );
-    running(
+const PROCESS_ERROR: &str = "Couldn’t check running apps.";
+
+#[derive(Default)]
+pub struct ProcessMonitor(Option<System>);
+
+impl ProcessMonitor {
+    pub fn refresh(&mut self) -> Result<(Option<Game>, bool), &'static str> {
+        let system = match &mut self.0 {
+            Some(system) => system,
+            None => self.0.insert(System::new().map_err(|_| PROCESS_ERROR)?),
+        };
+        let count = system.refresh_processes_specifics(
+            ProcessesToUpdate::All,
+            true,
+            ProcessRefreshKind::nothing().without_tasks(),
+        );
+        if count == 0 {
+            return Err(PROCESS_ERROR);
+        }
+        snapshot(system)
+    }
+}
+
+pub(super) fn snapshot(system: &System) -> Result<(Option<Game>, bool), &'static str> {
+    if system
+        .process(sysinfo::Pid::from_u32(std::process::id()))
+        .is_none()
+    {
+        return Err(PROCESS_ERROR);
+    }
+    Ok(running(
         system
             .processes()
             .values()
             .map(|p| (p.name(), p.pid().as_u32(), p.start_time())),
-    )
+    ))
 }
 
 pub(super) fn running<'process>(

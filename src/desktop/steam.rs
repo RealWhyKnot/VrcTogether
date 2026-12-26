@@ -1,10 +1,9 @@
-use super::platform::processes;
+use super::platform::ProcessMonitor;
 use std::{
     path::{Component, Path, PathBuf, Prefix},
     process::Stdio,
     time::Duration,
 };
-use sysinfo::System;
 use tokio::{
     process::Command,
     task,
@@ -83,12 +82,14 @@ fn start(exe: &Path, arg: &str) -> Result<(), &'static str> {
     Ok(())
 }
 
-async fn stop(exe: &Path, system: &mut System) -> Result<bool, &'static str> {
+async fn stop(exe: &Path, processes: &mut ProcessMonitor) -> Result<bool, &'static str> {
     start(exe, "-shutdown")?;
     let deadline = Instant::now() + Duration::from_secs(30);
     while Instant::now() < deadline {
         sleep(Duration::from_millis(500)).await;
-        let (game, steam) = processes(system);
+        let Ok((game, steam)) = processes.refresh() else {
+            continue;
+        };
         if !steam {
             sleep(Duration::from_secs(1)).await;
             return Ok(true);
@@ -111,15 +112,23 @@ pub async fn apply(user: u32, link: Launch) -> Result<Outcome, &'static str> {
     if !needs {
         return Ok(Outcome::Applied);
     }
-    let mut system = System::new();
-    let (game, running) = processes(&mut system);
+    let mut processes = ProcessMonitor::default();
+    let (game, running) = processes.refresh()?;
     if game.is_some() || (running && (!idle() || active_user()? != user)) {
         return Ok(Outcome::Busy);
     }
-    if running && !stop(&exe, &mut system).await? {
+    if running && !stop(&exe, &mut processes).await? {
         return Ok(Outcome::Busy);
     }
-    let (game, steam) = processes(&mut system);
+    let (game, steam) = match processes.refresh() {
+        Ok(snapshot) => snapshot,
+        Err(message) => {
+            if running {
+                start(&exe, "-silent").map_err(|_| STOPPED)?;
+            }
+            return Err(message);
+        }
+    };
     let result = if game.is_some() || steam {
         Ok(Outcome::Busy)
     } else {

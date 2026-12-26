@@ -12,9 +12,8 @@ mod view;
 use account::Auth;
 use commands::Request;
 use job::Job;
-use platform::Game;
+use platform::{Game, ProcessMonitor};
 use std::{collections::BTreeMap, path::PathBuf, time::Duration};
-use sysinfo::System;
 use tauri::{AppHandle, Emitter, EventTarget, Manager, WindowEvent};
 use tauri_plugin_autostart::ManagerExt;
 use tokio::{
@@ -45,7 +44,8 @@ struct Controller {
     cfg: Settings,
     config_error: Option<&'static str>,
     startup: bool,
-    system: System,
+    processes: ProcessMonitor,
+    process_error: Option<&'static str>,
     game: Option<Game>,
     tail: Option<Tail>,
     log_error: bool,
@@ -87,7 +87,8 @@ impl Controller {
             cfg: Settings::default(),
             config_error: None,
             startup,
-            system: System::new(),
+            processes: ProcessMonitor::default(),
+            process_error: None,
             game: None,
             tail: None,
             log_error: false,
@@ -147,8 +148,30 @@ impl Controller {
         }
     }
 
-    fn tick(&mut self, initial: bool, quiet: bool) {
-        let (game, steam) = platform::processes(&mut self.system);
+    fn tick(&mut self, initial_quiet: &mut Option<bool>) {
+        if self.cfg.auto_updates {
+            self.updates.tick(&self.app);
+        }
+        let snapshot = self.processes.refresh();
+        self.tick_session(snapshot, initial_quiet);
+    }
+
+    fn tick_session(
+        &mut self,
+        snapshot: Result<(Option<Game>, bool), &'static str>,
+        initial_quiet: &mut Option<bool>,
+    ) {
+        let (game, steam) = match snapshot {
+            Ok(snapshot) => snapshot,
+            Err(message) => {
+                self.process_error = Some(message);
+                self.cancel_invite();
+                self.steam_idle = None;
+                return;
+            }
+        };
+        self.process_error = None;
+        let initial = initial_quiet.take();
         if self.game != game {
             self.cancel_travel();
             self.game = game;
@@ -157,9 +180,9 @@ impl Controller {
             self.last_wave_multi = false;
             self.session = Session::default();
             self.session.local_user = self.auth.account.as_ref().map(|(_, a)| a.id.clone());
-            self.tail = game.map(|g| Tail::new(&self.log_dir, g.since, initial));
+            self.tail = game.map(|g| Tail::new(&self.log_dir, g.since, initial.is_some()));
             if game.is_some() {
-                if self.cfg.show_on_launch && !quiet {
+                if self.cfg.show_on_launch && !initial.unwrap_or(false) {
                     platform::show(&self.app, false);
                 }
                 self.log("INFO", "VRChat started. Automatic invites are off.");
@@ -177,9 +200,6 @@ impl Controller {
         let start = Instant::now();
         while self.poll_log() && start.elapsed() < Duration::from_millis(16) {}
         self.steam_tick(steam);
-        if self.cfg.auto_updates {
-            self.updates.tick(&self.app);
-        }
     }
 
     async fn run(
@@ -190,7 +210,8 @@ impl Controller {
         quiet: bool,
     ) {
         self.refresh();
-        self.tick(true, quiet || !watch);
+        let mut initial_quiet = Some(quiet || !watch);
+        self.tick(&mut initial_quiet);
         if !watch && !quiet {
             platform::show(&self.app, true);
         }
@@ -218,7 +239,7 @@ impl Controller {
                         self.refresh();
                         checked = Instant::now();
                     }
-                    self.tick(false, false);
+                    self.tick(&mut initial_quiet);
                 },
                 req = rx.recv() => match req { Some(req) => self.on_request(req), None => return },
                 r = self.auth.job.finish() => {

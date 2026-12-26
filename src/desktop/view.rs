@@ -100,7 +100,10 @@ impl Controller {
     }
 
     pub fn can_auto(&self) -> bool {
-        self.game.is_some() && self.auth.account.is_some() && self.has_eligible_active(&self.cfg)
+        self.process_error.is_none()
+            && self.game.is_some()
+            && self.auth.account.is_some()
+            && self.has_eligible_active(&self.cfg)
     }
 
     fn member_status(&self, id: &UserId) -> MemberStatus {
@@ -197,7 +200,12 @@ impl Controller {
             invite_progress,
             opening: self.opening.busy(),
             startup: self.startup,
-            feedback: if self.log_error {
+            feedback: if let Some(message) = self.process_error {
+                Some(Notice {
+                    text: message.into(),
+                    error: true,
+                })
+            } else if self.log_error {
                 Some(Notice {
                     text: "Can’t read the VRChat log. Retrying…".into(),
                     error: true,
