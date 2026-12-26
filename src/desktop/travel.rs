@@ -309,7 +309,7 @@ impl Controller {
             };
             let mut details = Vec::new();
             if wave.here > 0 {
-                details.push(format!("{} already here", wave.here));
+                details.push(format!("{} here", wave.here));
             }
             if wave.offline > 0 {
                 details.push(format!("{} offline", wave.offline));

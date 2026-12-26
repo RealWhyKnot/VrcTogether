@@ -8,6 +8,7 @@
   <link rel="stylesheet" href="theme.css">
   <link rel="stylesheet" href="app.css">
   <script defer src="party.js"></script>
+  <script defer src="sign-in.js"></script>
   <script defer src="app.js"></script>
 </head>
 <body>
@@ -37,62 +38,65 @@
       <p id="configError" class="error" role="alert"></p>
       <button type="button" id="repair" class="end" hidden>Repair</button>
     </div>
-    <section id="session" aria-label="Session" hidden>
+    <section id="session" class="session" aria-label="Session" hidden>
       <header>
         <img src="mark.svg" alt="" width="40" height="40">
         <div class="grow">
           <h1 id="world" class="clip"></h1>
           <span id="presence" class="detail clip"></span>
         </div>
+        <button type="button" id="updateShortcut" class="text" hidden>Review update</button>
         <button id="settings" type="button" class="icon settings" aria-label="Settings" title="Settings"><svg aria-hidden="true"><use href="#glyph-settings"></use></svg></button>
       </header>
-      <div class="group feature">
+      <section class="group feature" aria-labelledby="partyTitle">
         <div class="line identity">
-          <span class="symbol user" aria-hidden="true"><svg aria-hidden="true"><use href="#glyph-users"></use></svg></span>
-          <h2 id="partyTitle" class="clip">Party</h2>
-          <button type="button" class="icon add" id="addFriend" title="Add friends" aria-label="Add friends" hidden><svg aria-hidden="true"><use href="#glyph-plus"></use></svg></button>
-          <button type="button" class="primary end" id="invite">Add friends</button>
+          <svg class="symbol" aria-hidden="true"><use href="#glyph-users"></use></svg>
+          <h2 id="partyTitle">Party<span id="partyCount" class="count"></span></h2>
+          <button type="button" class="quiet end" id="addFriend" title="Add friends" aria-label="Add friends" hidden><svg aria-hidden="true"><use href="#glyph-plus"></use></svg>Add</button>
+          <button type="button" class="primary invite" id="invite">Add friends</button>
         </div>
-        <p id="partyEmpty" class="empty">Add friends to invite together or open their invites.</p>
+        <p id="partyEmpty" class="empty">Pick who to invite when you change worlds.</p>
         <ul id="partyList" class="roster" aria-label="Party members" hidden></ul>
-        <label class="line switch">
-          <span>Invite on world change<small>Resets when VRChat closes</small></span>
-          <input type="checkbox" role="switch" id="autoInvite">
-        </label>
-        <label class="line switch">
-          <span>Open party invites</span>
-          <input type="checkbox" role="switch" id="openInvites">
-        </label>
-      </div>
-      <div class="group">
+        <div id="partyOptions" class="options" hidden>
+          <label class="line switch">
+            <span>Invite on world change<small id="autoHint"></small></span>
+            <input type="checkbox" role="switch" id="autoInvite">
+          </label>
+          <label class="line switch" title="Automatically open invites from checked friends">
+            <span>Open party invites</span>
+            <input type="checkbox" role="switch" id="openInvites">
+          </label>
+        </div>
+      </section>
+      <section class="group home" aria-labelledby="homeName">
         <div class="line identity">
-          <span class="symbol home" aria-hidden="true"><svg aria-hidden="true"><use href="#glyph-home"></use></svg></span>
+          <svg class="symbol" aria-hidden="true"><use href="#glyph-home"></use></svg>
           <h2 id="homeName" class="clip">Shared home</h2>
           <button type="button" class="icon edit" id="editHome" title="Edit shared home" aria-label="Edit shared home"><svg aria-hidden="true"><use href="#glyph-edit"></use></svg></button>
-          <button type="button" id="copy" class="icon end" title="Copy home link" aria-label="Copy home link"><svg aria-hidden="true"><use href="#glyph-copy"></use></svg></button>
+          <button type="button" id="copy" class="quiet copy end" title="Copy home link" aria-label="Copy home link"><svg aria-hidden="true"><use href="#glyph-copy"></use></svg><span id="copyLabel">Copy link</span></button>
           <button type="button" id="openHome">Set home</button>
         </div>
-        <label class="line switch">
-          <span>Redirect Go Home<small>Confirm the move in VRChat</small></span>
+        <p id="homeEmpty" class="empty">Choose where Go Home takes you in VRChat.</p>
+        <label id="homeOption" class="line switch" title="Confirm the move in VRChat" hidden>
+          <span>Redirect Go Home</span>
           <input type="checkbox" role="switch" id="redirectHome">
         </label>
-      </div>
-      <div class="bottom">
-        <p id="feedback" role="status"></p>
-        <button type="button" id="updateShortcut" class="text" hidden>Review update</button>
-      </div>
+      </section>
+      <p id="feedback" class="feedback" role="status"></p>
     </section>
-    <section id="preferences" aria-labelledby="settingsTitle" hidden>
+    <section id="preferences" class="preferences" aria-labelledby="settingsTitle" hidden>
       <header>
         <button id="back" type="button" class="icon back" title="Back" aria-label="Back to session"><svg aria-hidden="true"><use href="#glyph-back"></use></svg></button>
         <h1 id="settingsTitle">Settings</h1>
       </header>
       <div class="section">
         <div class="line">
-          <h2 id="account" class="clip">VRChat account</h2>
+          <div class="grow">
+            <h2 id="account" class="clip">VRChat account</h2>
+            <p id="accountError" role="status" class="error"></p>
+          </div>
           <button type="button" id="sign" class="end">Sign in</button>
         </div>
-        <p id="accountError" role="status" class="error"></p>
       </div>
       <div class="section">
         <label class="line switch">Start with Windows<input type="checkbox" role="switch" id="startWithWindows"></label>
@@ -100,10 +104,12 @@
       </div>
       <div class="section">
         <div class="line">
-          <span>Steam launch options</span>
+          <div class="grow">
+            Steam launch options
+            <p id="steamStatus" role="status"></p>
+          </div>
           <button type="button" id="steam" class="end">Set home</button>
         </div>
-        <p id="steamStatus" role="status"></p>
         <div class="line">
           <span>Previous settings</span>
           <button type="button" id="import" class="end">Import file</button>
@@ -112,73 +118,107 @@
       </div>
       <div class="section" id="updates">
         <div class="line">
-          <h2 id="version"></h2>
+          <div class="grow">
+            <h2 id="version"></h2>
+            <p id="updateStatus" role="status"></p>
+          </div>
           <button type="button" id="checkUpdate" class="end">Check for updates</button>
         </div>
-        <p id="updateStatus" role="status"></p>
         <label class="line switch" id="updateOption">
           <span>Automatic updates<small>Installs on quit when VRChat is closed</small></span>
           <input type="checkbox" role="switch" id="autoUpdates">
         </label>
       </div>
       <div class="section line">
-        <span class="detail">Closing the window keeps the tray icon.</span>
+        <span class="detail">Closing the window keeps the app in the tray.</span>
         <button id="quit" type="button">Quit</button>
       </div>
     </section>
     <p id="error" class="error" role="alert"></p>
   </main>
 
+  <template id="memberRow">
+    <li class="member">
+      <label class="pick">
+        <input type="checkbox" class="member-toggle">
+        <span class="member-name clip"></span>
+      </label>
+      <span class="member-status"></span>
+      <button type="button" class="icon member-invite"><svg aria-hidden="true"><use href="#glyph-send"></use></svg></button>
+      <button type="button" class="icon edit member-edit"><svg aria-hidden="true"><use href="#glyph-edit"></use></svg></button>
+    </li>
+  </template>
+  <template id="friendRow">
+    <li class="dir-row" role="option">
+      <span class="clip grow"></span>
+      <span class="dir-presence"></span>
+      <span class="dir-action" aria-hidden="true">
+        <svg class="symbol" aria-hidden="true"><use href="#glyph-plus"></use></svg>
+        <span>Add</span>
+      </span>
+    </li>
+  </template>
+
   <dialog id="picker" aria-labelledby="pickerTitle">
     <div class="line">
+      <button type="button" id="pickerBack" class="icon" title="Back to VRChat friends" aria-label="Back to VRChat friends" hidden><svg aria-hidden="true"><use href="#glyph-back"></use></svg></button>
       <h2 id="pickerTitle" class="grow">Add to party</h2>
-      <button type="button" id="refreshFriends" class="icon" title="Refresh VRChat friends" aria-label="Refresh VRChat friends" hidden><svg aria-hidden="true"><use href="#glyph-refresh"></use></svg></button>
+      <button type="button" id="manualToggle" class="text" aria-controls="manualForm" hidden>Use profile link or ID</button>
     </div>
     <div id="directorySection" hidden>
-      <input id="friendSearch" type="search" placeholder="Search VRChat friends…" aria-label="Search VRChat friends" maxlength="80" autocomplete="off" spellcheck="false">
-      <p id="directoryStatus" role="status"></p>
-      <ul id="directoryList" class="directory" aria-label="VRChat friends" hidden></ul>
+      <div class="line search">
+        <input id="friendSearch" type="search" placeholder="Search VRChat friends" aria-label="Search VRChat friends" aria-controls="directoryList" maxlength="80" autocomplete="off" spellcheck="false">
+        <button type="button" id="refreshFriends" class="icon" title="Refresh VRChat friends" aria-label="Refresh VRChat friends">
+          <svg aria-hidden="true"><use href="#glyph-refresh"></use></svg>
+          <span id="retryLabel" hidden>Retry</span>
+        </button>
+      </div>
+      <div class="results">
+        <p id="directoryStatus" role="status"></p>
+        <ul id="directoryList" class="directory" role="listbox" tabindex="0" aria-label="VRChat friends" aria-multiselectable="true" hidden></ul>
+      </div>
     </div>
     <div id="pickerSignIn" class="line picker-hint" hidden>
-      <span class="detail grow">Sign in to pick from your VRChat friends.</span>
-      <button type="button" id="pickerLogin" class="text">Sign in</button>
+      <svg class="symbol" aria-hidden="true"><use href="#glyph-users"></use></svg>
+      <span class="grow">Choose from VRChat friends</span>
+      <button type="button" id="pickerLogin">Sign in</button>
     </div>
-    <div class="manual">
-      <button type="button" id="manualToggle" class="text manual-toggle" aria-expanded="false" aria-controls="manualForm">Add by profile link or user ID</button>
-      <form id="manualForm" novalidate hidden>
-        <label class="field">
-          <span>Profile link or user ID</span>
-          <input id="manualValue" type="text" placeholder="https://vrchat.com/home/user/…" maxlength="4096" autocomplete="off" spellcheck="false" required aria-describedby="manualError">
-        </label>
-        <label class="field">Name (optional)
-          <input type="text" id="manualName" maxlength="80" autocomplete="off" spellcheck="false">
-        </label>
-        <p id="manualError" role="alert" class="error"></p>
-        <div class="line actions">
-          <button type="submit" class="primary end" id="manualAdd">Add friend</button>
-        </div>
-      </form>
-    </div>
+    <form id="manualForm" novalidate hidden>
+      <label class="field">
+        <span>Profile link or user ID</span>
+        <input id="manualValue" type="text" placeholder="https://vrchat.com/home/user/…" maxlength="4096" autocomplete="off" spellcheck="false" required aria-describedby="manualError">
+      </label>
+      <label class="field">Name (optional)
+        <input type="text" id="manualName" maxlength="80" autocomplete="off" spellcheck="false" aria-describedby="manualError">
+      </label>
+      <p id="manualError" role="alert" class="error"></p>
+    </form>
     <p id="pickerError" role="alert" class="error"></p>
     <div class="line actions">
-      <span id="pickerLimit" class="detail"></span>
-      <button type="button" data-close class="end">Done</button>
+      <span id="pickerLimit" role="status" class="detail"></span>
+      <button type="button" id="pickerDone" class="end">Done</button>
+      <button type="submit" form="manualForm" class="primary" id="manualAdd" hidden>Add friend</button>
     </div>
   </dialog>
 
   <dialog id="editor" aria-labelledby="editorTitle">
     <form id="editForm" novalidate>
-      <h2 id="editorTitle"></h2>
-      <label class="field">
+      <div class="line">
+        <svg class="symbol" aria-hidden="true"><use id="editorIcon" href="#glyph-home"></use></svg>
+        <h2 id="editorTitle"></h2>
+      </div>
+      <div id="instanceSource" class="line source" hidden>
+        <button type="button" id="current" aria-pressed="false">Use current instance</button>
+        <button type="button" id="paste" aria-pressed="false">Use a link</button>
+      </div>
+      <label class="field" id="linkField">
         <span id="valueLabel">Profile link or user ID</span>
         <input id="value" type="text" maxlength="4096" autocomplete="off" spellcheck="false" required aria-describedby="fieldError">
       </label>
       <label class="field">Name (optional)
-        <input type="text" id="nickname" maxlength="80" autocomplete="off" spellcheck="false">
+        <input type="text" id="nickname" maxlength="80" autocomplete="off" spellcheck="false" aria-describedby="fieldError">
       </label>
-      <div class="line extras">
-        <button type="button" id="current" class="text">Use current instance</button>
-      </div>
+      <p id="homeHint" hidden>Saving turns on Redirect Go Home.</p>
       <p id="fieldError" role="alert" class="error"></p>
       <div class="line actions">
         <button type="button" id="remove" class="text danger">Remove</button>
@@ -188,13 +228,13 @@
     </form>
   </dialog>
 
-  <dialog id="confirmation" aria-labelledby="confirmTitle">
+  <dialog id="confirmation" aria-labelledby="confirmTitle" aria-describedby="context consequence">
     <form id="confirmationForm">
       <h2 id="confirmTitle"></h2>
-      <div class="summary line" id="target"><span class="symbol"><svg aria-hidden="true"><use href="#glyph-home"></use></svg></span><div id="context" class="clip"></div></div>
+      <div class="summary line" id="target"><svg class="symbol" aria-hidden="true"><use href="#glyph-home"></use></svg><div id="context" class="clip"></div></div>
       <p id="consequence"></p>
-      <div class="line actions">
-        <button class="end" type="button" data-close autofocus>Cancel</button>
+      <div class="line actions confirm-actions">
+        <button type="button" data-close autofocus>Cancel</button>
         <button type="submit" id="confirm" class="primary"></button>
       </div>
       <p role="alert" id="confirmError" class="error"></p>
@@ -202,44 +242,62 @@
   </dialog>
 
   <dialog id="login" aria-labelledby="loginTitle">
-    <div class="line"><img src="mark.svg" alt="" width="36" height="36"><h2 id="loginTitle">Sign in to VRChat</h2></div>
+    <div class="line">
+      <img id="loginMark" src="mark.svg" alt="" width="36" height="36">
+      <button type="button" id="twoFactorBack" class="icon" title="Back to sign-in" aria-label="Back to sign-in" hidden><svg aria-hidden="true"><use href="#glyph-back"></use></svg></button>
+      <h2 id="loginTitle">Sign in to VRChat</h2>
+    </div>
     <form id="loginForm" novalidate>
-      <p>Stays in memory until you sign out or quit.</p>
-      <label class="field">Username or email<input id="loginUser" type="text" autocomplete="username" maxlength="256"></label>
-      <label class="field">Password<input id="loginPass" type="password" autocomplete="current-password" maxlength="256"></label>
+      <label class="field">Username or email<input id="loginUser" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="256" required aria-describedby="loginError"></label>
+      <div class="field">
+        <label for="loginPass">Password</label>
+        <div class="password">
+          <input id="loginPass" type="password" autocomplete="current-password" spellcheck="false" maxlength="256" required aria-describedby="loginError">
+          <button type="button" id="reveal" class="quiet" aria-controls="loginPass" aria-label="Show password">Show</button>
+        </div>
+      </div>
+      <p>Quitting VRC Together signs you out.</p>
       <div class="line actions">
-        <button type="button" id="useQr">QR code</button>
+        <button type="button" id="useQr" class="text">Use QR code</button>
         <button type="button" class="end" data-close>Cancel</button>
         <button type="submit" id="loginSubmit" class="primary">Sign in</button>
       </div>
     </form>
     <form id="twoFactorForm" novalidate hidden>
-      <p id="twoFactorHint">Enter the 6-digit code from your authenticator app.</p>
-      <label class="field"><span id="twoFactorLabel">Authenticator code</span><input id="twoFactorCode" type="text" autocomplete="one-time-code" inputmode="numeric" maxlength="16" placeholder="000000"></label>
-      <div class="extras line">
-        <button type="button" id="switchTwoFactor" class="text manual-toggle" hidden>Use recovery code</button>
+      <div id="methods" class="line source" role="radiogroup" aria-label="Verification method">
+        <label><input type="radio" name="method" value="emailOtp">Email</label>
+        <label><input type="radio" name="method" value="totp">Authenticator</label>
+        <label><input type="radio" name="method" value="otp">Recovery</label>
       </div>
+      <label class="field">
+        <span id="twoFactorLabel">Authenticator code</span>
+        <input id="twoFactorCode" type="text" autocomplete="one-time-code" inputmode="numeric" spellcheck="false" maxlength="16" placeholder="000000" required aria-describedby="loginError loginNotice">
+      </label>
       <div class="line actions">
-        <button type="button" id="twoFactorBack">Back</button>
         <button type="button" class="end" data-close>Cancel</button>
         <button type="submit" id="verifySubmit" class="primary">Verify</button>
       </div>
     </form>
-    <div id="approval" hidden>
-      <p id="qrStatus" class="detail">Connecting to VRChat…</p>
-      <div id="qrBox" hidden>
-        <canvas id="qr" width="184" height="184" aria-label="Scan with a device signed in to VRChat"></canvas>
-        <p>Scan with a device signed in to VRChat.</p>
-        <strong id="code"></strong>
+    <div id="approval" class="approval" hidden>
+      <div class="qr-frame" id="qrFrame">
+        <p id="qrStatus" role="status">Connecting to VRChat…</p>
+        <div id="qrBox" hidden>
+          <canvas id="qr" width="184" height="184" aria-label="VRChat sign-in QR code"></canvas>
+          <strong id="code" class="device-code"></strong>
+          <p>Scan with a device signed in to VRChat.</p>
+        </div>
+        <button type="button" id="retryQr" hidden>Get new code</button>
       </div>
       <div class="line actions">
-        <button type="button" id="usePassword">Password</button>
-        <button type="button" id="openBrowser" class="end" hidden>Open browser</button>
-        <button type="button" id="qrCancel" data-close>Cancel</button>
+        <button type="button" id="usePassword" class="text">Password</button>
+        <button type="button" id="qrCancel" class="end" data-close>Cancel</button>
+        <button type="button" id="openBrowser" class="primary" hidden>Open browser</button>
       </div>
     </div>
-    <p id="loginNotice" class="error" role="status"></p>
-    <p id="loginError" class="error" role="alert"></p>
+    <div id="loginMessages">
+      <p id="loginNotice" class="error" role="status"></p>
+      <p id="loginError" class="error" role="alert"></p>
+    </div>
   </dialog>
 </body>
 </html>

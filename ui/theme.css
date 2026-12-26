@@ -16,47 +16,59 @@
   --sky-700: #0369a1;
   --sky-800: #075985;
   --sky-950: #07131c;
+  --ink: #0f172a;
   --red-400: #ff8888;
   --red-700: #b91c1c;
   --canvas: light-dark(var(--slate-50), var(--slate-950));
-  --surface: light-dark(white, var(--slate-900));
+  --surface: light-dark(#fff, var(--slate-900));
   --hover: light-dark(var(--slate-100), var(--slate-800));
   --rule: light-dark(var(--slate-200), var(--slate-700));
   --edge: light-dark(var(--slate-500), var(--slate-400));
-  --text: light-dark(var(--slate-950), var(--slate-100));
+  --text: light-dark(var(--ink), var(--slate-100));
   --muted: light-dark(var(--slate-600), var(--slate-400));
   --accent: light-dark(var(--sky-700), var(--sky-400));
   --accent-hover: light-dark(var(--sky-800), var(--sky-300));
-  --accent-text: light-dark(white, var(--sky-950));
+  --accent-text: light-dark(#fff, var(--sky-950));
+  --highlight: color-mix(in srgb, var(--accent) 10%, var(--surface));
+  --shadow: 0 8px 24px #0001;
   --danger: light-dark(var(--red-700), var(--red-400));
   --radius: 8px;
+  --panel-radius: 12px;
   --control: 2.25rem;
+  --symbol: 1.25rem;
+  --row: 2.75rem;
   --space: 16px;
+  --gap: 12px;
   --small: 0.8125rem;
   --body: 0.875rem;
   --title: 1rem;
+  --dialog-title: 1.125rem;
   --heading: 1.375rem;
   --ease: cubic-bezier(.23, 1, .32, 1);
-  font-family: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  --font: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  font-family: var(--font);
   font-variant-numeric: tabular-nums;
   background: var(--canvas);
   color: var(--text);
   caret-color: var(--accent);
+  scrollbar-color: var(--edge) transparent;
+  scrollbar-width: thin;
 }
 
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
 ::selection { background: var(--accent); color: var(--accent-text); }
-body, h1, h2, p { margin: 0; }
+body, h1, h2, p, ul { margin: 0; }
 body { font-size: var(--body); line-height: 1.45; }
 h1, h2, strong { font-weight: 620; line-height: 1.25; }
 h1 { font-size: var(--heading); letter-spacing: -.025em; }
 h2, strong { font-size: var(--title); }
 small, .detail, p { color: var(--muted); font-size: var(--small); }
-small, .detail { display: block; margin-block-start: 4px; }
+small, .detail { display: block; }
 p { text-wrap: pretty; overflow-wrap: anywhere; }
 p:empty { display: none; }
 .error, .danger { color: var(--danger); }
+input::placeholder { color: var(--muted); }
 button, input {
   min-height: var(--control);
   font: inherit;
@@ -72,36 +84,38 @@ button {
   flex: none;
   align-items: center;
   justify-content: center;
+  gap: 4px;
   white-space: nowrap;
   font-weight: 560;
   cursor: pointer;
 }
 button:disabled { cursor: default; color: var(--muted); background: var(--hover); border-color: var(--rule); }
-.icon:disabled, .text:disabled { background: transparent; border-color: transparent; opacity: 0.35; }
-button:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+.icon:disabled, .text:disabled { background: transparent; border-color: transparent; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
 .primary:enabled { background: var(--accent); border-color: transparent; color: var(--accent-text); }
-.icon, .text {
+.icon, .text, .quiet {
   padding-inline: 8px;
   background: transparent;
   border: 0;
 }
 .icon { width: var(--control); padding: 0; color: var(--muted); }
 .symbols { position: absolute; }
-.icon svg, .symbol svg {
+button svg, .symbol {
   display: block;
-  width: 1.25rem;
-  height: 1.25rem;
+  flex: none;
+  width: var(--symbol);
+  height: var(--symbol);
   fill: none;
   stroke: currentColor;
   stroke-linecap: round;
   stroke-linejoin: round;
   stroke-width: 1.8;
 }
-.symbol { color: var(--muted); }
-.edit svg { width: 1rem; height: 1rem; }
-.text:not(.danger) { color: var(--accent); }
-.text { text-decoration: underline; text-underline-offset: 3px; }
-.switch { cursor: pointer; min-height: 2.75rem; }
+.symbol, .quiet { color: var(--muted); }
+.edit svg, .quiet svg { width: 1rem; height: 1rem; }
+.text:not(.danger):enabled { color: var(--accent); }
+.text { padding-inline: 0; font-size: var(--small); text-decoration: underline; text-underline-offset: 3px; }
+.switch { cursor: pointer; min-height: var(--row); }
 .switch:has(:disabled) { cursor: default; color: var(--muted); }
 .switch input {
   flex: none;
@@ -123,22 +137,23 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--accent); ou
   height: .875rem;
   background: currentColor;
   border-radius: 50%;
-  translate: 0 .0625rem;
+  transform: translateY(.0625rem);
 }
 .switch input:checked {
   background: var(--accent);
   border-color: var(--accent);
   color: var(--accent-text);
 }
-.switch input:checked::before { translate: 1.125rem .0625rem; }
+.switch input:checked::before { transform: translate(1.125rem, .0625rem); }
 .switch input:disabled { color: var(--edge); background: var(--hover); border-style: dashed; }
 @media (prefers-reduced-motion: no-preference) and (pointer: fine) {
-  .switch input:not(:focus-visible)::before { transition: translate 120ms var(--ease); }
+  .switch input:not(:focus-visible)::before { transition: transform 120ms var(--ease); }
+  button:not(:focus-visible) { transition: color 120ms var(--ease), background-color 120ms var(--ease); }
 }
 @media (hover: hover) {
   button:enabled:hover { background: var(--hover); }
   .primary:enabled:hover { background: var(--accent-hover); }
-  .icon:hover { color: var(--text); }
+  .icon:enabled:hover, .quiet:enabled:hover { color: var(--accent); background: var(--highlight); }
   .switch:hover input:enabled { border-color: var(--accent); }
 }
 button:enabled:active, .primary:enabled:active { background: var(--rule); color: var(--text); }
@@ -146,4 +161,10 @@ button:enabled:active, .primary:enabled:active { background: var(--rule); color:
   .switch input { appearance: auto; }
   .switch input::before { display: none; }
   .icon, .symbol { color: ButtonText; }
+}
+@media (max-height: 30rem) {
+  :root { --row: 2.5rem; --gap: 8px; --space: 12px; }
+}
+@media (max-width: 25rem) {
+  :root { --space: 12px; }
 }

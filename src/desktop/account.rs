@@ -77,7 +77,7 @@ impl Auth {
     fn require_agent(&self) -> Result<String, &'static str> {
         self.agent
             .clone()
-            .ok_or("Set VRC_TOGETHER_CONTACT to a project URL before starting this local build.")
+            .ok_or("Set VRC_TOGETHER_CONTACT to a public HTTPS URL and restart.")
     }
 
     pub fn start_password(

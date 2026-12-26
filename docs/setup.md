@@ -6,7 +6,7 @@ A shared home points to one **instance**. You can give it any name you like. Onl
 
 ## Which link should I paste?
 
-**Use current instance** fills in the link and world name from the running game. Check the name before saving. If your friends need an invitation or an access code, use the full launch link from VRChat.
+When you’re in a world, **Set home** starts with **Use current instance** selected. Check the name before saving. If your friends need an invitation or an access code, choose **Use a link** and paste the full launch link from VRChat.
 
 VRC Together accepts these formats. The words in angle brackets stand for your own values.
 
@@ -18,9 +18,11 @@ A world ID starts with `wrld_`. Keep the whole instance ID, including anything a
 
 ## Add friends to your party
 
-Select **Add friends** (or the `+` button once you have a roster) to open the party picker.
+Click **Add friends** the first time. After that, look for **+ Add** next to the invite button.
 
 - When signed in, search your VRChat friends list (friends currently in VRChat sort to the top, followed by web-active and offline friends) and click **Add** on as many people as you want, up to 24 saved friends.
+- To pick someone with the keyboard, press the down arrow in the search box, move to their name, then press Enter or Space. If only one name matches, press Enter in the search box to add them.
+- Select **Added** and confirm to remove someone from your party. They stay on your VRChat friends list.
 - Signed in or signed out, you can always add someone manually by pasting `https://vrchat.com/home/user/<user>` or a full ID starting with `usr_`. The name you enter is a local label.
 - Use the checkboxes on the party board to pick who is active for the current session without removing your regulars. Both manual/automatic invites and **Open party invites** apply only to checked members.
 
@@ -30,9 +32,9 @@ Select **Add friends** (or the `+` button once you have a roster) to open the pa
 
 Select **Sign in** and enter your VRChat username or email and password. If VRChat asks for two-factor verification, enter the 6-digit authenticator or email code (or switch to a recovery code when offered).
 
-You can also choose **QR code** to scan with a device already signed in to VRChat, or select **Open browser** to approve the code in your regular browser. Treat both the QR code and the text code as private. Cancel if you didn’t start the request.
+You can also choose **Use QR code** to scan with a device already signed in to VRChat, or select **Open browser** to approve the code in your regular browser. Treat both the QR code and the text code as private. Cancel if you didn’t start the request.
 
-If a code expires, start again. If VRChat asks you to wait, let the timer run out before retrying. You can keep using your home and incoming invites in the meantime.
+If a QR code expires, select **Get new code**. If VRChat asks you to wait, let the timer run out before retrying. You can keep using your home and incoming invites in the meantime.
 
 ## Move from the earlier helpers
 
