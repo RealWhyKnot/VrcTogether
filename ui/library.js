@@ -101,14 +101,18 @@ const library = (() => {
   }
 
   function draw() {
-    tiles.clear();
     const size = pageSize();
+    const grid = byId("grid");
+    const restoreFocus = grid.contains(document.activeElement) ||
+      (matches.length <= size && byId("avatarPager").contains(document.activeElement));
+    tiles.clear();
     const group = matches.slice(page * size, (page + 1) * size);
-    byId("grid").replaceChildren(...group.map(tile));
+    grid.replaceChildren(...group.map(tile));
     visible("grid", group.length);
     visible("noAvatars", !group.length);
     paginate("avatar", page, Math.ceil(matches.length / size));
     select(group.includes(selected) ? selected : group[0] ?? current);
+    if (restoreFocus) tiles.get(selected)?.focus({ preventScroll: true });
   }
 
   function filter(focus) {
@@ -210,7 +214,7 @@ const library = (() => {
     event.preventDefault();
     const grid = [...tiles.values()];
     const index = grid.indexOf(event.target);
-    const next = grid[(index + step + grid.length) % grid.length];
+    const next = grid[((index + step) % grid.length + grid.length) % grid.length];
     next?.focus();
     next?.click();
   });

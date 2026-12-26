@@ -43,7 +43,7 @@ Run VRC Together on both PCs. Only the person wearing the avatar needs VRChat op
 <img src="assets/avatar-controls.png" width="840" alt="Avatar controls with Glasses, Hoodie, and Headphones selected on the wheel and in the list">
 
 1. In VRChat’s [Action Menu](https://docs.vrchat.com/docs/osc-overview), turn on **OSC → Enabled**. Open **Avatars** in VRC Together or **Avatar controls** from the tray.
-2. Pick switches on the wheel or in the list. **All toggles** includes every page and folder on this avatar, even during a search. To share avatar switching too, sign in to the same VRChat account and turn on **Allow avatar changes**.
+2. Pick switches on the wheel or in the list. **All toggles** selects the whole avatar. Inside a folder or search, the checkbox selects only that folder or the matching switches, across all pages. To let your friend change avatars, sign in to the same VRChat account and turn on **Allow avatar changes**.
 3. Select **Create invite** and send the code privately. It expires in five minutes. Your friend opens **Join a friend** and pastes the code. If you want to reconnect next time, have them check **Remember this friend** before they click **Join**.
 4. Compare the six digits on both screens. If they differ, cancel and send a fresh invite. If they match and your friend requested automatic reconnection, you can check **Remember this friend** too. Click **Allow control** to start.
 
@@ -63,7 +63,7 @@ If you allowed [avatar changes](https://docs.vrchat.com/docs/vrchat-202542), you
 
 Choose **Pause** in the window or **End avatar session** in the tray. Control resumes when you reconnect, reopen the window or start VRChat again.
 
-To end the connection, choose **Forget friend**. That deletes the link on this PC. You’ll need a new invite to pair again.
+To remove the link from this PC, choose **Forget friend** and confirm. You’ll need a new invite to pair again.
 
 ## Move from the earlier helpers
 

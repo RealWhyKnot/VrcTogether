@@ -42,12 +42,23 @@ const expressions = (() => {
 
   function canApply() {
     const avatars = byId("allowAvatars").checked;
-    if (!avatars && !selected.size && !(live && context.saved)) return false;
-    return !live || sharedAvatars !== avatars || shared.size !== selected.size ||
+    if (!live) return avatars || selected.size > 0;
+    return sharedAvatars !== avatars || shared.size !== selected.size ||
       [...shared].some(name => !selected.has(name));
   }
 
+  function endsSession() {
+    return owner && live && !context.saved && !selected.size && !byId("allowAvatars").checked;
+  }
+
   function bulkControls() {
+    if (owner) {
+      const count = scope.length === toggles.length ? selected.size :
+        scope.reduce((total, slot) => total + Number(selected.has(toggles[slot][0])), 0);
+      byId("all").checked = count > 0 && count === scope.length;
+      byId("all").indeterminate = count > 0 && count < scope.length;
+      byId("all").disabled = pending || !scope.length;
+    }
     const group = !owner && scope.length > 1;
     visible("bulk", group);
     byId("toggleFilter").disabled = !!batch;
@@ -95,12 +106,11 @@ const expressions = (() => {
     const count = toggles.length;
     text("toggleCount", owner ? selected.size + " of " + count :
       count ? toggles.reduce((sum, [, on]) => sum + Number(on), 0) + " on" : "");
-    byId("all").checked = count > 0 && selected.size === count;
-    byId("all").indeterminate = selected.size > 0 && selected.size < count;
-    byId("all").disabled = pending;
     byId("allowAvatars").disabled = pending || (!sharedAvatars && !context.account);
     byId("scan").disabled = pending;
-    text("shareText", pending && !sharedAvatars && byId("allowAvatars").checked ?
+    const end = endsSession();
+    byId("share").querySelector("use").setAttribute("href", end ? "#glyph-link-2-off" : "#glyph-link-2");
+    text("shareText", end ? "Stop sharing" : pending && !sharedAvatars && byId("allowAvatars").checked ?
       "Loading avatars…" : live ? "Apply changes" : "Create invite");
     byId("share").disabled = pending || !canApply();
     for (const item of pageItems) {
@@ -138,7 +148,7 @@ const expressions = (() => {
       .toLowerCase().replace(/[_/\\\s]+/g, " ").trim();
   }
 
-  function collect() {
+  function collect(returnTo = "") {
     const filter = byId("toggleFilter").value.trim().toLowerCase();
     const query = words(filter);
     const groups = new Map();
@@ -147,7 +157,7 @@ const expressions = (() => {
     for (const [slot, [name]] of toggles.entries()) {
       if (filter && !name.toLowerCase().includes(filter) && !(query && words(name).includes(query))) continue;
       if (!filter && !name.startsWith(prefix)) continue;
-      if (!owner) scope.push(slot);
+      scope.push(slot);
       const label = filter ? name : name.slice(prefix.length);
       const slash = filter ? -1 : label.indexOf("/");
       if (slash < 0) {
@@ -162,16 +172,22 @@ const expressions = (() => {
       }
       groups.get(folder).count++;
     }
-    page = 0;
+    visible("selectAll", owner && scope.length > 1);
+    text("scopeLabel", filter ? "All " + scope.length + " matches" :
+      prefix ? "All " + scope.length + " in folder" : "All toggles");
+    const index = returnTo ? entries.findIndex(item => item.folder === returnTo) : 0;
+    page = Math.floor(Math.max(0, index) / perPage);
     draw();
   }
 
   function navigate(folder) {
     if (batch) return;
+    const returnTo = prefix.startsWith(folder) ? prefix : "";
     prefix = folder;
     byId("toggleFilter").value = "";
-    collect();
-    byId("wheel").querySelector("button")?.focus({ preventScroll: true });
+    collect(returnTo);
+    const target = pageItems.find(item => item.folder === returnTo)?.wedge;
+    (target || byId("wheel").querySelector("button"))?.focus({ preventScroll: true });
   }
 
   function back() {
@@ -209,7 +225,8 @@ const expressions = (() => {
     const badge = element("span", "badge");
     badge.append(glyph("check"));
     badge.hidden = true;
-    content.append(glyph(icon), element("span", "wedge-name", item.label), badge);
+    const caption = item.label.slice(item.label.lastIndexOf("/") + 1);
+    content.append(glyph(icon), element("span", "wedge-name", caption), badge);
     button.append(content);
     button.addEventListener("click", () => {
       if (item.back) back();
@@ -265,8 +282,10 @@ const expressions = (() => {
     paginate("toggle", page, Math.ceil(entries.length / perPage));
     visible("wheel", entries.length);
     visible("blankWheel", !entries.length);
-    visible("resetToggleSearch", !!filter);
-    text("noToggles", filter ? "No matching toggles" : owner ? "No writable toggles" : "No toggles shared");
+    visible("noMatches", !!filter && !entries.length);
+    text("noToggles", filter ? "No toggles match your search" : owner ? "No writable toggles" : "No toggles shared");
+    text("retained", owner && selected.size ?
+      selected.size === 1 ? "1 toggle is still selected." : selected.size + " toggles are still selected." : "");
     text("toggleHint", filter || entries.length ? "" : owner ?
       "Try another avatar with on/off controls that support OSC." :
       "Your friend can share toggles while you’re connected.");
@@ -287,7 +306,6 @@ const expressions = (() => {
     byId("allowAvatars").checked = sharedAvatars;
     visible("access", owner);
     visible("shareBar", owner);
-    visible("selectAll", owner && toggles.length);
     text("listTitle", owner ? "Share toggles" : "Toggles");
     byId("toggleFilter").parentElement.hidden = !toggles.length;
     visible("scan", owner && !live);
@@ -310,23 +328,31 @@ const expressions = (() => {
   });
   click("togglePrev", () => { page--; draw(); });
   click("toggleNext", () => { page++; draw(); });
-  byId("toggleFilter").addEventListener("input", collect);
+  byId("toggleFilter").addEventListener("input", () => collect());
   byId("all").addEventListener("change", () => {
-    selected = byId("all").checked ? new Set(toggles.map(([name]) => name)) : new Set();
+    const checked = byId("all").checked;
+    for (const slot of scope) {
+      const [name] = toggles[slot];
+      if (checked) selected.add(name);
+      else selected.delete(name);
+    }
     updateControls();
   });
   byId("allowAvatars").addEventListener("change", updateControls);
   byId("wheel").addEventListener("keydown", event => {
     const buttons = [...event.currentTarget.children];
     const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[event.key];
-    if (event.key === "Backspace" && !byId("up").hidden) back();
+    if ((event.key === "Backspace" || event.key === "Escape") && !byId("up").hidden) {
+      event.preventDefault();
+      return back();
+    }
     if (!step) return;
     event.preventDefault();
     buttons[(buttons.indexOf(event.target) + step + buttons.length) % buttons.length]?.focus();
   });
 
   return {
-    open, choices,
+    open, choices, endsSession,
     saving(value) { pending = value; updateControls(); },
     busy(value) {
       sending = value;

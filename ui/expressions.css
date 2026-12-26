@@ -35,6 +35,7 @@
   border-radius: 50%;
 }
 #blankWheel { place-self: center; background: transparent; gap: clamp(14px, 4vmin, 34px); }
+#blankWheel h2 { font-size: clamp(var(--title), 5.5cqi, var(--heading)); }
 #blankWheel > svg { --symbol: clamp(4rem, 14vmin, 8rem); stroke-width: 1.3; }
 .wedge {
   position: absolute;
@@ -117,8 +118,8 @@
 #toggleCount { color: var(--muted); margin-left: auto; }
 #scan { background: transparent; border: none; }
 #scan:enabled:hover { background: var(--hover); }
-.panel:has(#toggles:empty) #toggleHeader { margin-top: auto; }
-.panel:has(#toggles:empty) .find:not([hidden]) { margin-bottom: auto; }
+.panel:has(.find[hidden]) #toggleHeader { margin-top: auto; }
+.clear-search { display: grid; justify-items: center; gap: var(--space); margin-block: auto; }
 #selectAll { padding-inline: 12px 20px; min-height: var(--control); }
 #selectAll input { width: 1.25rem; height: 1.25rem; min-height: 1.25rem; margin: 0; appearance: auto; }
 #selectAll input::before { display: none; }
@@ -158,7 +159,7 @@
 #toggles .on small { color: var(--accent); }
 #toggles input { flex: none; margin: 0; }
 .parameter:not(.switch) input { width: 1.25rem; height: 1.25rem; min-height: 1.25rem; }
-#shareBar { margin-top: auto; }
+.clear-search[hidden] ~ #shareBar { margin-top: auto; }
 #share { width: 100%; }
 @media (max-height: 44rem) {
   #toggles > *, .access .row { min-height: var(--control); }

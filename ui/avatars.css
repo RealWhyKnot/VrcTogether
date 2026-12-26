@@ -106,24 +106,24 @@ svg:not(.symbols) {
   background: var(--panel);
   border-radius: var(--panel-radius);
 }
-.welcome .intro, #pairing .intro {
+.welcome .intro, .connection-dialog .intro {
   width: 100%;
   min-height: clamp(18rem, 56vh, 32rem);
   justify-content: center;
   border-radius: 0;
   padding-block: clamp(20px, 5vh, 60px);
 }
-.welcome > :first-child, #pairing > section { background: var(--surface); }
+.welcome > :first-child, .connection-dialog > section { background: var(--surface); }
 #joinForm .persistent { gap: 4px; }
 #joinForm .persistent span { text-align: left; }
 #joinForm > label[for=code] { align-self: start; margin-bottom: calc(4px - var(--space)); }
-#pairing .intro, #saved .intro {
+#saved .intro {
   min-height: clamp(19rem, 65vh, 32rem);
   justify-content: space-evenly;
   padding-block: clamp(16px, 3vh, 36px);
 }
 #savedScope { white-space: pre-line; line-height: 1.7; }
-#pairing {
+.connection-dialog {
   color: var(--text);
   padding: 0;
   width: 48rem;
@@ -133,11 +133,18 @@ svg:not(.symbols) {
   background: var(--canvas);
   text-align: center;
   box-shadow: 0 8px 30px #0006;
+  overscroll-behavior: contain;
 }
-#pairing .intro { justify-content: space-between; padding-block: clamp(20px, 6vh, 56px); }
-#pairing .intro :is(h2, p) { width: 100%; }
-#pairing::backdrop { background: #060c14bc; }
-#pairing[open] { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.connection-dialog::backdrop { background: #060c14bc; }
+body:has(.forget-dialog[open]) :is(.bar button, main > section, #tabs, #message) { visibility: hidden; }
+.forget-dialog .danger { color: var(--danger); border-color: currentColor; background: var(--surface); }
+.connection-dialog .intro {
+  min-height: clamp(19rem, 65vh, 32rem);
+  justify-content: space-between;
+  padding-block: clamp(20px, 6vh, 56px);
+}
+.connection-dialog .intro :is(h2, p) { width: 100%; }
+.connection-dialog[open] { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
 #pairing #message { grid-column: 1 / -1; position: static; transform: none; margin: var(--gap) auto; }
 #pairDetails { gap: var(--gap); }
 #remaining { font-variant-numeric: tabular-nums; }
@@ -186,8 +193,8 @@ svg:not(.symbols) {
   #message { top: 56px; }
 }
 @media (max-width: 35rem) {
-  .welcome, #pairing[open] { grid-template-columns: 1fr; }
-  #pairing .intro, #saved .intro { min-height: auto; }
+  .welcome, .connection-dialog[open] { grid-template-columns: 1fr; }
+  .connection-dialog .intro, #saved .intro { min-height: auto; }
   #identity, .bar > img { display: none; }
   .bar { flex-wrap: wrap; }
   #tabs button { flex: 1; min-width: 0; white-space: normal; padding-inline: 4px; }

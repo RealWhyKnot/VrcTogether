@@ -10,6 +10,7 @@
   <link rel="stylesheet" href="expressions.css">
   <link rel="stylesheet" href="library.css">
   <script defer src="common.js"></script>
+  <script defer src="avatar-menu.js"></script>
   <script defer src="expressions.js"></script>
   <script defer src="library.js"></script>
   <script defer src="avatars.js"></script>
@@ -104,7 +105,19 @@
         </div>
       </div>
     </section>
-    <dialog id="pairing" aria-label="Avatar connection">
+    <dialog id="forgetPrompt" class="connection-dialog forget-dialog" aria-labelledby="forgetTitle" aria-describedby="forgetEffect forgetHint">
+      <section class="intro">
+        <svg aria-hidden="true"><use href="#glyph-link-2-off"></use></svg>
+        <h2 id="forgetTitle">Forget this friend?</h2>
+        <p id="forgetEffect">This deletes the link on this PC.</p>
+      </section>
+      <div class="intro">
+        <p id="forgetHint">You’ll need a new invite to reconnect.</p>
+        <button id="keepFriend" type="button" autofocus>Cancel</button>
+        <button id="confirmForget" type="button" class="danger">Forget friend</button>
+      </div>
+    </dialog>
+    <dialog id="pairing" class="connection-dialog" aria-label="Avatar connection">
       <section id="waiting" aria-labelledby="progress" class="intro" hidden>
         <svg aria-hidden="true"><use href="#glyph-link-2"></use></svg>
         <h2 id="progress" role="status">Opening Avatar controls…</h2>
@@ -141,7 +154,6 @@
           <svg aria-hidden="true"><use href="#glyph-toggle-left"></use></svg>
           <h2 id="noToggles"></h2>
           <p id="toggleHint"></p>
-          <button id="resetToggleSearch">Clear search</button>
         </div>
         <div class="wheel-caption">
           <button id="up" class="icon" title="Back" aria-label="Back to parent folder" hidden><svg aria-hidden="true"><use href="#glyph-arrow-left"></use></svg></button>
@@ -168,8 +180,12 @@
           <button class="icon" id="scan" aria-label="Refresh avatar toggles" title="Refresh avatar toggles" hidden><svg aria-hidden="true"><use href="#glyph-refresh"></use></svg></button>
         </div>
         <label class="find"><svg aria-hidden="true"><use href="#glyph-search"></use></svg><input id="toggleFilter" type="search" placeholder="Search toggles" aria-label="Search toggles" maxlength="256" autocomplete="off" spellcheck="false"></label>
+        <div id="noMatches" class="clear-search" hidden>
+          <p id="retained" role="status"></p>
+          <button id="resetToggleSearch" type="button">Clear search</button>
+        </div>
         <label class="row switch" id="selectAll">
-          All toggles
+          <span id="scopeLabel">All toggles</span>
           <input id="all" type="checkbox">
         </label>
         <div id="bulk" class="row" role="group" aria-label="Change several toggles" hidden>

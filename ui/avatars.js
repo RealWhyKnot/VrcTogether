@@ -1,5 +1,6 @@
 "use strict";
 
+const forgetPrompt = byId("forgetPrompt");
 let context = { epoch: 0, running: false, available: false, account: null };
 let role;
 let revision = 0;
@@ -20,61 +21,6 @@ let reconnectTimer;
 let attempts = 0;
 let paused = false;
 
-function element(tag, className = "", value = "") {
-  const el = document.createElement(tag);
-  if (className) el.className = className;
-  if (value) el.textContent = value;
-  return el;
-}
-
-function glyph(name) {
-  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-  const use = document.createElementNS(svg.namespaceURI, "use");
-  use.setAttribute("href", "#glyph-" + name);
-  svg.setAttribute("aria-hidden", "true");
-  svg.append(use);
-  return svg;
-}
-
-function paginate(prefix, page, pages) {
-  visible(prefix + "Pager", pages > 1);
-  text(prefix + "Page", (page + 1) + " / " + pages);
-  byId(prefix + "Prev").disabled = !page;
-  byId(prefix + "Next").disabled = page + 1 >= pages;
-}
-
-function bindPages(id, prefix) {
-  const area = byId(id);
-  let lastTurn = -Infinity;
-  function turn(direction) {
-    const button = byId(prefix + (direction > 0 ? "Next" : "Prev"));
-    if (byId(prefix + "Pager").hidden || button.disabled) return;
-    const focused = area.contains(document.activeElement);
-    button.click();
-    if (focused) {
-      const next = area.querySelector('[role="radio"][aria-checked="true"]') || area.querySelector("button");
-      next?.focus({ preventScroll: true });
-    }
-  }
-  area.addEventListener("keydown", event => {
-    if (event.altKey || event.metaKey || event.ctrlKey || event.shiftKey) return;
-    if (event.key !== "PageDown" && event.key !== "PageUp") return;
-    event.preventDefault();
-    turn(event.key === "PageDown" ? 1 : -1);
-  });
-  area.addEventListener("wheel", event => {
-    if (event.ctrlKey || event.shiftKey || !event.deltaY || byId(prefix + "Pager").hidden) return;
-    event.preventDefault();
-    const now = performance.now();
-    if (now - lastTurn < 220) return;
-    lastTurn = now;
-    turn(event.deltaY);
-  }, { passive: false });
-}
-
-bindPages("wheel", "toggle");
-bindPages("grid", "avatar");
-
 function notifyUser(message, error = false) {
   clearTimeout(statusTimer);
   visible("message", !!message);
@@ -91,6 +37,7 @@ function display(panel) {
   if (overlay) {
     visible("remaining", panel !== "waiting");
     visible("approve", panel === "confirm" && sharing);
+    text("cancel", sharing && editingAvatar ? "Cancel invite" : "Cancel");
     if (panel !== "confirm") visible("rememberOption", false);
     if (panel !== "waiting") countdown(panel === "invite" ? 300 : 120);
   }
@@ -111,6 +58,7 @@ function display(panel) {
   visible("joinFriend", !active && panel === "expressions");
   visible("stop", active || (context.saved && !paused && context.ready));
   visible("forget", context.saved);
+  if (!context.saved && forgetPrompt.open) forgetPrompt.close();
   text("stopLabel", context.saved ? "Pause" : sharing ? "Stop sharing" : "Disconnect");
   visible("tabs", active && hasBoth);
   byId("showExpressions").setAttribute("aria-pressed", String(panel === "expressions"));
@@ -192,6 +140,7 @@ function clearSession() {
   library.reset();
   byId("autoJoin").checked = byId("remember").checked = false;
   byId("code").value = "";
+  byId("code").removeAttribute("aria-invalid");
   byId("join").disabled = true;
   text("digits", "");
   text("grant", "");
@@ -214,12 +163,17 @@ function retrySaved() {
   reconnectTimer = setTimeout(resume, Math.min(30_000, 1000 * 2 ** Math.min(attempts, 5)));
 }
 
+function ownerDraft() {
+  if (role !== "owner" || active || !editingAvatar || context.saved) return;
+  const { selection, avatars } = expressions.choices();
+  return { avatar: editingAvatar, selected: new Set(selection), avatars };
+}
+
 function changed(next) {
   if (next.epoch < context.epoch) return;
   const signedIn = !context.account && next.account && next.available && next.launch === context.launch;
   const restart = signedIn && role === "owner" && !paused;
-  const draft = restart && !active && editingAvatar && !byId("expressions").hidden ?
-    { avatar: editingAvatar, selected: new Set(expressions.choices().selection) } : undefined;
+  const draft = restart && !byId("expressions").hidden ? ownerDraft() : undefined;
   const ended = next.epoch !== context.epoch;
   const newGame = next.running && context.launch !== next.launch;
   const becameReady = !context.ready && next.ready;
@@ -272,8 +226,12 @@ async function connect(nextRole, code, draft) {
   }
 }
 
-async function stop(join = false, forget = false) {
+async function stop(reason) {
   if (stopping) return;
+  const forget = reason === "forget";
+  const join = reason === "join" || (reason === "cancel" && role === "guest");
+  const draft = reason === "cancel" ? ownerDraft() : undefined;
+  const before = context;
   stopping = true;
   clearTimeout(reconnectTimer);
   byId("stop").disabled = byId("forget").disabled = true;
@@ -296,8 +254,13 @@ async function stop(join = false, forget = false) {
       clearSession();
     }
     report(error);
+    return;
   } finally {
     byId("stop").disabled = byId("forget").disabled = stopping = false;
+  }
+  if (draft && !context.saved && context.available && context.launch === before.launch &&
+      context.epoch === before.epoch + 1 && context.account === before.account) {
+    connect("owner", undefined, draft);
   }
 }
 
@@ -407,13 +370,16 @@ function receive(data) {
       const changedAvatar = active && !data.selected.length && data.avatars;
       active = data.live;
       revision = data.revision;
-      if (restoreDraft && !data.live && restoreDraft.avatar === data.avatar) {
+      const restored = restoreDraft && !data.live && restoreDraft.avatar === data.avatar;
+      if (restored) {
         data.selected = data.toggles.map(([name]) => name).filter(name => restoreDraft.selected.has(name));
+        data.avatars = restoreDraft.avatars && !!context.account;
       }
       editingAvatar = data.avatar;
       restoreDraft = undefined;
       expressions.open(data, true);
       display("expressions");
+      if (restored) byId("share").focus({ preventScroll: true });
       if (changedAvatar) notifyUser("No toggles shared. Choose any you want to allow.");
       break;
     }
@@ -472,17 +438,28 @@ function receive(data) {
 
 click("dismiss", () => notifyUser(""));
 click("host", () => connect("owner"));
-click("joinFriend", () => stop(true));
+click("joinFriend", () => stop("join"));
 click("stop", () => stop());
 click("resume", resume);
-click("forget", () => stop(false, true));
+click("forget", () => {
+  if (stopping || !context.saved || forgetPrompt.open) return;
+  expressions.endBatch();
+  byId("forget").focus({ preventScroll: true });
+  forgetPrompt.showModal();
+});
+click("keepFriend", () => forgetPrompt.close());
+click("confirmForget", () => {
+  if (!forgetPrompt.open || !context.saved) return;
+  forgetPrompt.close();
+  stop("forget");
+});
 byId("remember").addEventListener("change", () => {
   text("duration", byId("remember").checked ? "Until you forget this friend" : "One hour");
 });
-click("cancel", () => stop());
+click("cancel", () => stop("cancel"));
 byId("pairing").addEventListener("cancel", event => {
   event.preventDefault();
-  stop();
+  stop("cancel");
 });
 click("showExpressions", () => display("expressions"));
 click("showLibrary", () => {
@@ -503,6 +480,7 @@ click("scan", () => {
 });
 click("share", () => {
   if (byId("share").disabled) return;
+  if (expressions.endsSession()) return stop();
   expressions.saving(true);
   notifyUser("");
   send({ kind: "share", ...expressions.choices(), revision });
