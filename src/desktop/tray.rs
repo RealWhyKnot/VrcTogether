@@ -19,9 +19,12 @@ pub struct Tray {
     redirect: CheckMenuItem<Wry>,
     open: MenuItem<Wry>,
     show_on_launch: CheckMenuItem<Wry>,
+    update: MenuItem<Wry>,
     features: Option<(bool, bool, bool)>,
+    has_update: bool,
     active: Option<bool>,
     invite_label: String,
+    update_label: String,
 }
 
 fn image(active: bool) -> tauri::Result<Image<'static>> {
@@ -78,6 +81,7 @@ impl Tray {
         let redirect = check("redirect", "Redirect Go Home")?;
         let open = MenuItem::with_id(app, "home", "Open shared home", false, None::<&str>)?;
         let show_on_launch = check("launch", "Show when VRChat starts")?;
+        let update = MenuItem::with_id(app, "update", "Install update", false, None::<&str>)?;
         let icon = TrayIconBuilder::with_id("together")
             .icon(image(false)?)
             .tooltip("VRC Together")
@@ -118,6 +122,7 @@ impl Tray {
                     "home" => Command::OpenHome,
                     "redirect" => toggle(Flag::RedirectHome),
                     "launch" => toggle(Flag::ShowOnLaunch),
+                    "update" => Command::InstallUpdate,
                     "quit" => Command::Quit,
                     _ => return,
                 };
@@ -136,16 +141,21 @@ impl Tray {
             redirect,
             open,
             show_on_launch,
+            update,
             features: None,
+            has_update: false,
             active: None,
             invite_label: "Invite party".into(),
+            update_label: "Install update".into(),
         })
     }
 
     pub fn refresh(&mut self, v: &View) -> tauri::Result<()> {
         let cfg = &v.settings;
         let features = (cfg.party_enabled, cfg.home_enabled, cfg.avatars_enabled);
-        if self.features != Some(features) {
+        let has_update = v.update.ready.is_some();
+        let update_changed = self.has_update != has_update;
+        if self.features != Some(features) || update_changed {
             let mut menu =
                 MenuBuilder::new(self.icon.app_handle()).text("show", "Open VRC Together");
             if cfg.party_enabled {
@@ -164,13 +174,22 @@ impl Tray {
                     .text("avatars", "Avatar controls")
                     .item(&self.stop_controls);
             }
-            self.icon.set_menu(Some(
-                menu.separator()
-                    .item(&self.show_on_launch)
-                    .text("quit", "Quit")
-                    .build()?,
-            ))?;
+            menu = menu.separator().item(&self.show_on_launch);
+            if has_update {
+                menu = menu.item(&self.update);
+            }
+            self.icon
+                .set_menu(Some(menu.text("quit", "Quit").build()?))?;
             self.features = Some(features);
+            self.has_update = has_update;
+        }
+        if let Some(version) = v.update.ready.as_deref() {
+            let update_label = format!("Update to {version}");
+            if self.update_label != update_label {
+                self.update.set_text(&update_label)?;
+                self.update_label = update_label;
+            }
+            self.update.set_enabled(!v.running && !v.steam_busy)?;
         }
         let label = invite_menu_label(v);
         if self.invite_label != label {
@@ -195,11 +214,15 @@ impl Tray {
             || (cfg.home_enabled && cfg.redirect_home);
         if self.active != Some(active) {
             self.icon.set_icon(Some(image(active)?))?;
-            self.icon.set_tooltip(Some(if active {
-                "VRC Together · On"
-            } else {
-                "VRC Together · Paused"
-            }))?;
+        }
+        if self.active != Some(active) || update_changed {
+            let tooltip = match (active, has_update) {
+                (true, true) => "VRC Together · On · Update ready",
+                (false, true) => "VRC Together · Paused · Update ready",
+                (true, false) => "VRC Together · On",
+                (false, false) => "VRC Together · Paused",
+            };
+            self.icon.set_tooltip(Some(tooltip))?;
             self.active = Some(active);
         }
         Ok(())

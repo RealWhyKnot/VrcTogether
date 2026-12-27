@@ -1,11 +1,12 @@
 # Changes
 
-## 0.1.0 · Unreleased
+## 2026.12.27.0
 
-- Share OSC toggles with a friend and let them switch between your uploads, purchases or public avatars. You decide whether they can add public avatars. You can both opt in to reconnect next time.
-- Copy the current instance link without changing your shared home. Under **Settings**, use **Features** to turn Party, Shared home and Avatar controls on or off separately.
-- Combined the shared home and friend invite tools in one Rust app for Windows.
-- Added a party board with up to 24 saved friends, per-session active toggles, sequential rate-limited party invite waves with live per-member status, and single-member quick invites.
-- Added a searchable VRChat friends picker (in-VRChat friends first) alongside manual profile URL and user ID entry.
-- Added direct VRChat sign-in (username/password with TOTP, email, and recovery 2FA, plus QR code with browser approval) for loading friends and sending invites. Shared home and incoming party invites work without an app sign-in.
-- Added optional Steam launch changes, legacy settings import and migration, and signed updates for release builds.
+First signed stable release! Automatic updates will check GitHub in the background, check the signature and version of the installer, and then apply it on quit (or immediately if you wish from the tray menu or settings).
+
+- Share your avatar's Action Menu with a friend, including: Creator icons, submenus, toggles, radial sliders, joysticks, and buttons.
+- If a friend is switching between your uploads/purchases or a public avatar list you own, you can both enable the option Remember this friend to automatically reconnect next time.
+- Fixed OSC parameter lookup with names including spaces, non-ASCII characters, or VRCFury menu prefixes. Also slowed down outgoing writes so they don't drop fast clicks or slider drags.
+- Merged shared home and party invites into a single Windows tray application. You can save a shared home, track up to 24 friends on a party board, open incoming invites from checked friends, and invite your party when you change worlds.
+- Log in to VRChat with username/password (TOTP, email, or recovery 2FA) or a browser-approved QR code to view your friends list and send invites. Shared home and incoming invites do not require logging in.
+- Enable/disable Party, Shared home and Avatar controls in Settings > Features, copy your current instance link without overwriting your home, configure VRChat's Steam launch options, or import settings from the old helper scripts.

@@ -15,6 +15,10 @@ const BAD_SIGNATURE: &str = "The update signature is invalid. Keep your current 
 const UNAVAILABLE: &str = "Updates are available in signed builds.";
 const PERIOD: Duration = Duration::from_secs(6 * 3600);
 
+fn app_version() -> &'static str {
+    option_env!("VRC_TOGETHER_VERSION").unwrap_or(env!("CARGO_PKG_VERSION"))
+}
+
 pub struct Package {
     release: Update,
     data: Vec<u8>,
@@ -28,7 +32,7 @@ pub struct UpdateView {
     version: String,
     available: bool,
     busy: bool,
-    ready: Option<String>,
+    pub ready: Option<String>,
     message: Option<String>,
 }
 
@@ -86,18 +90,12 @@ impl Updates {
             && url.fragment().is_none()
             && contact.len() <= 256
             && contact.bytes().all(|b| b.is_ascii_graphic()))
-        .then(|| {
-            format!(
-                "VrcTogether/{} {contact}",
-                option_env!("VRC_TOGETHER_VERSION").unwrap_or(env!("CARGO_PKG_VERSION"))
-            )
-        })
+        .then(|| format!("VrcTogether/{} {contact}", app_version()))
     }
 
     pub fn view(&self) -> UpdateView {
-        let raw_version = option_env!("VRC_TOGETHER_VERSION").unwrap_or(env!("CARGO_PKG_VERSION"));
         UpdateView {
-            version: display_version(raw_version),
+            version: display_version(app_version()),
             available: self.feed.is_some(),
             busy: self.job.busy(),
             ready: self
@@ -181,7 +179,7 @@ async fn download(app: &AppHandle, feed: Feed) -> Download {
                 attempt.stop()
             }
         }))
-        .user_agent(concat!("VrcTogether/", env!("CARGO_PKG_VERSION")))
+        .user_agent(format!("VrcTogether/{}", app_version()))
         .build()
         .map_err(|_| OFFLINE)?;
     let response = client
