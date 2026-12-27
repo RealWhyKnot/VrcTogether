@@ -1,5 +1,14 @@
 # Changes
 
+## 2026.12.27.2
+
+Mostly UI cleanup in this update and removing the license page from the installer.
+
+- The Windows installer doesn't show the license page anymore. The license and third-party notices are still written to the install folder.
+- Cleaned up some leftover hints, empty states and verbose prompts in both the tray window and Avatar controls. "Previous settings" -> "Import settings" and moved the update check timing to a tooltip.
+- Put Settings sections in individual dark cards with Quit on its own row at the bottom.
+- Adjusted Avatar controls' owner wheel to be dark to match the guest wheel, made the sidebar in the library just rows with counts inside, and fixed cards stacking on narrow windows.
+
 ## 2026.12.27.1
 
 Closing or updating VRC Together no longer signs you out of VRChat, and avatars, menus, friends, and updates now refresh on their own.
