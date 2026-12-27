@@ -18,7 +18,7 @@ use std::{
 
 pub const NO_OSC: &str = "Enable OSC in VRChat’s Action Menu and try again.";
 pub const CHANGED: &str = "Your avatar changed. Choose its toggles again.";
-const UNREADABLE: &str = "Couldn’t read this avatar. Wait for it to load and try again.";
+pub const UNREADABLE: &str = "Couldn’t read this avatar. Wait for it to load and try again.";
 const PREFIX: &str = "/avatar/parameters/";
 const MAX_QUERY: usize = 4 * 1024 * 1024;
 const MAX_LOCAL_AVATAR_DATA: u64 = 512 * 1024;
@@ -264,6 +264,38 @@ fn float_val(value: &Value) -> Option<f32> {
         .filter(|v| v.is_finite())
 }
 
+pub fn sanitize_param_name(name: &str) -> String {
+    let mut out = String::with_capacity(name.len());
+    let mut in_space = false;
+    let mut utf16 = [0u16; 2];
+    for ch in name.chars() {
+        if ch.is_whitespace() {
+            if !in_space {
+                out.push('_');
+                in_space = true;
+            }
+            continue;
+        }
+        in_space = false;
+        if ch.is_ascii() {
+            out.push(ch);
+        } else {
+            for unit in ch.encode_utf16(&mut utf16) {
+                use std::fmt::Write;
+                let _ = write!(out, "\\u{unit:04x}");
+            }
+        }
+    }
+    out
+}
+
+fn is_numbered_vf(name: &str) -> bool {
+    name.strip_prefix("VF").is_some_and(|rest| {
+        let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
+        digits > 0 && rest.as_bytes().get(digits) == Some(&b'_')
+    })
+}
+
 pub fn is_noise_param(name: &str) -> bool {
     const SUFFIXES: &[&str] = &[
         "_IsGrabbed",
@@ -290,7 +322,8 @@ pub fn is_noise_param(name: &str) -> bool {
     matches!(
         name,
         "Upright" | "TrackingType" | "EyeLidLeft" | "EyeLidRight" | "VRMode"
-    ) || SUFFIXES.iter().any(|suffix| name.ends_with(suffix))
+    ) || is_numbered_vf(name)
+        || SUFFIXES.iter().any(|suffix| name.ends_with(suffix))
         || PREFIXES.iter().any(|prefix| name.starts_with(prefix))
 }
 
@@ -337,7 +370,7 @@ pub fn valid_toggle(name: &str) -> bool {
         && name == name.trim()
         && !name
             .chars()
-            .any(|c| is_unsafe_text_char(c) || "*?[]{}#,".contains(c))
+            .any(|c| is_unsafe_text_char(c) || "*?[]{},".contains(c))
         && name.split('\\').skip(1).all(|tail| {
             tail.starts_with('/')
                 || tail

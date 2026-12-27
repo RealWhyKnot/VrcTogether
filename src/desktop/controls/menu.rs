@@ -1,8 +1,11 @@
+#[path = "menu_fallback.rs"]
+mod fallback;
+
 use base64::{Engine, engine::general_purpose::STANDARD};
 use image::{ImageFormat, ImageReader};
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::{BTreeMap, HashMap, HashSet},
+    collections::{HashMap, HashSet},
     fs::File,
     io::{Cursor, Read},
     path::Path,
@@ -120,12 +123,29 @@ struct MenuFile {
 }
 
 fn clean_label(input: &str) -> String {
-    input
-        .trim()
-        .chars()
-        .filter(|c| !is_unsafe_text_char(*c))
-        .take(120)
-        .collect()
+    let mut out = String::new();
+    for ch in input.trim().chars().filter(|c| !is_unsafe_text_char(*c)) {
+        if out.len() + ch.len_utf8() > 120 {
+            break;
+        }
+        out.push(ch);
+    }
+    out
+}
+
+fn strip_vf_prefix(name: &str) -> Option<&str> {
+    let rest = name.strip_prefix("VF")?;
+    if let Some(after) = rest.strip_prefix('_') {
+        let (token, tail) = after.split_once('_')?;
+        return (!token.is_empty()
+            && token.len() <= 16
+            && token.bytes().all(|b| b.is_ascii_alphanumeric())
+            && !tail.is_empty())
+        .then_some(tail);
+    }
+    let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
+    (digits > 0 && rest.as_bytes().get(digits) == Some(&b'_') && digits + 1 < rest.len())
+        .then_some(&rest[digits + 1..])
 }
 
 pub(super) fn valid_icon(data: &str) -> bool {
@@ -208,6 +228,7 @@ fn valid_items(items: &[MenuItem], param_count: usize, depth: usize, total: &mut
 struct Binder<'snap> {
     snapshot: &'snap Snapshot,
     allowed: Option<&'snap HashSet<String>>,
+    vf_by_suffix: HashMap<String, Option<String>>,
     index: HashMap<String, u16>,
     params: Vec<ParamSlot>,
     icon_count: usize,
@@ -215,26 +236,76 @@ struct Binder<'snap> {
 }
 
 impl<'snap> Binder<'snap> {
+    fn new(
+        snapshot: &'snap Snapshot,
+        allowed: Option<&'snap HashSet<String>>,
+        icon_count: usize,
+    ) -> Self {
+        let mut vf_by_suffix: HashMap<String, Option<String>> = HashMap::new();
+        for key in snapshot.params.keys() {
+            if let Some(tail) = strip_vf_prefix(key) {
+                vf_by_suffix
+                    .entry(tail.to_owned())
+                    .and_modify(|entry| *entry = None)
+                    .or_insert_with(|| Some(key.clone()));
+            }
+        }
+        Self {
+            snapshot,
+            allowed,
+            vf_by_suffix,
+            index: HashMap::new(),
+            params: Vec::new(),
+            icon_count,
+            total: 0,
+        }
+    }
+
+    fn resolve_param(&self, raw: &str) -> Option<String> {
+        let raw = raw.trim();
+        if raw.is_empty() {
+            return None;
+        }
+        if self.snapshot.params.contains_key(raw) {
+            return Some(raw.to_owned());
+        }
+        let sanitized = osc::sanitize_param_name(raw);
+        if self.snapshot.params.contains_key(&sanitized) {
+            return Some(sanitized);
+        }
+        if let Some(tail) = strip_vf_prefix(&sanitized) {
+            if self.snapshot.params.contains_key(tail) {
+                return Some(tail.to_owned());
+            }
+            if let Some(Some(live)) = self.vf_by_suffix.get(tail) {
+                return Some(live.clone());
+            }
+        } else if let Some(Some(live)) = self.vf_by_suffix.get(&sanitized) {
+            return Some(live.clone());
+        }
+        None
+    }
+
     fn bind_param(&mut self, name: Option<&str>) -> Option<u16> {
-        let name = name?.trim();
-        if name.is_empty() || !valid_toggle(name) {
+        let resolved = self.resolve_param(name?)?;
+        if !valid_toggle(&resolved) {
             return None;
         }
         if let Some(allowed) = self.allowed
-            && !allowed.contains(name)
+            && !allowed.contains(&resolved)
         {
             return None;
         }
-        let value = *self.snapshot.params.get(name)?;
-        if let Some(&slot) = self.index.get(name) {
+        let value = *self.snapshot.params.get(&resolved)?;
+        if let Some(&slot) = self.index.get(&resolved) {
             return Some(slot);
         }
         let slot = u16::try_from(self.params.len()).ok()?;
         self.params.push(ParamSlot {
-            name: name.to_owned(),
+            name: resolved.clone(),
             value,
         });
-        self.index.insert(name.to_owned(), slot);
+        self.index.insert(resolved, slot);
         Some(slot)
     }
 
@@ -260,11 +331,12 @@ impl<'snap> Binder<'snap> {
             let icon = self.bind_icon(item.icon);
             match item.kind {
                 ControlKind::SubMenu => {
+                    self.total += 1;
                     let items = self.convert(&item.items, depth + 1);
                     if items.is_empty() && param.is_none() {
+                        self.total -= 1;
                         continue;
                     }
-                    self.total += 1;
                     out.push(MenuItem {
                         name,
                         kind: ControlKind::SubMenu,
@@ -371,14 +443,7 @@ fn try_load_file(
         return None;
     }
     let icons: Vec<String> = parsed.icons.into_iter().take(MAX_ICONS).collect();
-    let mut binder = Binder {
-        snapshot,
-        allowed,
-        index: HashMap::new(),
-        params: Vec::new(),
-        icon_count: icons.len(),
-        total: 0,
-    };
+    let mut binder = Binder::new(snapshot, allowed, icons.len());
     let items = binder.convert(&parsed.root, 0);
     let menu = ExpressionMenu {
         name: clean_label(&parsed.name),
@@ -386,60 +451,6 @@ fn try_load_file(
         items,
     };
     menu.valid().then_some(LoadedMenu { menu, icons })
-}
-
-#[derive(Default)]
-struct FolderNode {
-    folders: BTreeMap<String, FolderNode>,
-    leaves: Vec<MenuItem>,
-}
-
-impl FolderNode {
-    fn insert(&mut self, parts: &[&str], item: MenuItem) {
-        if let Some((head, tail)) = parts.split_first()
-            && !tail.is_empty()
-        {
-            self.folders
-                .entry((*head).to_owned())
-                .or_default()
-                .insert(tail, item);
-        } else {
-            self.leaves.push(item);
-        }
-    }
-
-    fn into_items(self, remaining: &mut usize) -> Vec<MenuItem> {
-        let mut out = Vec::new();
-        for (name, child) in self.folders {
-            if *remaining == 0 {
-                break;
-            }
-            *remaining -= 1;
-            let items = child.into_items(remaining);
-            if items.is_empty() {
-                *remaining += 1;
-            } else {
-                out.push(MenuItem {
-                    name,
-                    kind: ControlKind::SubMenu,
-                    icon: None,
-                    param: None,
-                    value: None,
-                    sub_params: Vec::new(),
-                    labels: Vec::new(),
-                    items,
-                });
-            }
-        }
-        for leaf in self.leaves {
-            if *remaining == 0 {
-                break;
-            }
-            *remaining -= 1;
-            out.push(leaf);
-        }
-        out
-    }
 }
 
 pub(super) fn load_for_avatar(
@@ -464,86 +475,5 @@ pub(super) fn load_for_avatar(
             icons: Vec::new(),
         };
     }
-    let ordered_names: Vec<String> = if let Some(uid) = user
-        && let Some(saved) = osc::local_avatar_params(log_dir, uid, &snapshot.id)
-    {
-        saved
-            .into_iter()
-            .filter(|name| snapshot.params.contains_key(name) && !osc::is_noise_param(name))
-            .collect()
-    } else {
-        snapshot
-            .params
-            .keys()
-            .filter(|name| !osc::is_noise_param(name))
-            .cloned()
-            .collect()
-    };
-    if ordered_names.len() > MAX_ITEMS {
-        return LoadedMenu {
-            menu: ExpressionMenu {
-                name: String::new(),
-                params: Vec::new(),
-                items: Vec::new(),
-            },
-            icons: Vec::new(),
-        };
-    }
-
-    let mut params = Vec::new();
-    let mut seen = HashSet::new();
-    let mut root = FolderNode::default();
-    for name in ordered_names {
-        if !seen.insert(name.clone()) {
-            continue;
-        }
-        let Some(&value) = snapshot.params.get(&name) else {
-            continue;
-        };
-        let Ok(slot) = u16::try_from(params.len()) else {
-            break;
-        };
-        params.push(ParamSlot {
-            name: name.clone(),
-            value,
-        });
-        let parts: Vec<&str> = name.split('/').collect();
-        let leaf_name = clean_label(parts.last().copied().unwrap_or(&name));
-        if leaf_name.is_empty() {
-            continue;
-        }
-        let item = match value {
-            ParamValue::Bool(_) | ParamValue::Int(_) => MenuItem {
-                name: leaf_name,
-                kind: ControlKind::Toggle,
-                icon: None,
-                param: Some(slot),
-                value: Some(1.0),
-                sub_params: Vec::new(),
-                labels: Vec::new(),
-                items: Vec::new(),
-            },
-            ParamValue::Float(_) => MenuItem {
-                name: leaf_name,
-                kind: ControlKind::Radial,
-                icon: None,
-                param: None,
-                value: None,
-                sub_params: vec![slot],
-                labels: Vec::new(),
-                items: Vec::new(),
-            },
-        };
-        root.insert(&parts, item);
-    }
-
-    let mut remaining = MAX_ITEMS;
-    LoadedMenu {
-        menu: ExpressionMenu {
-            name: String::new(),
-            params,
-            items: root.into_items(&mut remaining),
-        },
-        icons: Vec::new(),
-    }
+    fallback::build(log_dir, user, snapshot)
 }

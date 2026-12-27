@@ -8,6 +8,7 @@ let active = false;
 let invite;
 let number;
 let pending;
+let paramQueue = [];
 let hasBoth = false;
 let startQueue;
 let stopping = false;
@@ -139,6 +140,7 @@ function clearSession() {
   reconnectTimer = undefined;
   clearTimeout(copyTimer);
   role = invite = number = pending = startQueue = undefined;
+  paramQueue = [];
   revision = 0;
   editingAvatar = restoreDraft = undefined;
   active = hasBoth = false;
@@ -275,6 +277,10 @@ async function stop(reason) {
 
 function finishChange() {
   pending = undefined;
+  if (paramQueue.length && active && role === "guest") {
+    const next = paramQueue.shift();
+    return void change({ kind: "setParam", slot: next.slot, value: next.value });
+  }
   expressions.busy(false);
   library.busy(false);
 }
@@ -288,6 +294,7 @@ async function send(action) {
     if (!role || context.epoch !== epoch || revision !== rev) return;
     if (action.kind === "preview") return library.receive(action.slot, "");
     if (action.kind === "menuIcon") return expressions.receiveIcon(action.slot, "");
+    paramQueue = [];
     finishChange();
     expressions.saving(false);
     byId("approve").disabled = false;
@@ -305,10 +312,13 @@ function requestMenuIcon(slot) {
   send({ kind: "menuIcon", slot, revision });
 }
 
-function sendParam(slot, value, isFloat) {
+function sendParam(slot, value, isFloat, queueable = false) {
   if (role !== "guest" || !active) return;
-  if (isFloat) {
-    send({ kind: "setParam", slot, value, revision });
+  if (isFloat) return void send({ kind: "setParam", slot, value, revision });
+  if (pending) {
+    if (!queueable) return;
+    if (paramQueue.length && paramQueue.at(-1).slot === slot) paramQueue[paramQueue.length - 1] = { slot, value };
+    else if (paramQueue.length < 8) paramQueue.push({ slot, value });
     return;
   }
   change({ kind: "setParam", slot, value });
@@ -444,6 +454,7 @@ function receive(data) {
       active = true;
       attempts = 0;
       number = pending = undefined;
+      paramQueue = [];
       text("digits", "");
       revision = data.revision;
       const keepLibrary = data.kind === "selection";
@@ -475,6 +486,7 @@ function receive(data) {
       break;
     case "error":
       expressions.saving(false);
+      paramQueue = [];
       if (role === "guest") finishChange();
       if (!publicAvatars.fail(data.message)) notifyUser(data.message, true);
       break;

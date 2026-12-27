@@ -41,6 +41,7 @@ pub(super) struct Channel {
     transport: TransportState,
     incoming: Vec<u8>,
     next: Instant,
+    frame_next: Instant,
     last_received: Instant,
 }
 
@@ -205,6 +206,7 @@ impl Invite {
             transport: state.into_transport_mode().map_err(|_| PAIRING)?,
             incoming: Vec::new(),
             next: Instant::now(),
+            frame_next: Instant::now(),
             last_received: Instant::now(),
         };
         if owner {
@@ -225,6 +227,12 @@ impl Channel {
         if data.is_empty() || data.len() > MAX_RECORD {
             return Err(CLOSED);
         }
+        let burst = Duration::from_millis(1200);
+        let now = Instant::now();
+        if self.frame_next > now + burst {
+            sleep_until(self.frame_next - burst).await;
+        }
+        self.frame_next = self.frame_next.max(Instant::now()) + Duration::from_millis(54);
         let mut sealed = vec![0; data.len() + 16];
         self.transport
             .write_message(data, &mut sealed)

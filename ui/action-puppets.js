@@ -74,7 +74,7 @@ const actionPuppets = (() => {
       if (e.target === done) return;
       activePointer = e.pointerId;
       api.setDragging(slot);
-      box.setPointerCapture(e.pointerId);
+      try { box.setPointerCapture(e.pointerId); } catch {}
       const val = fromEvent(e);
       paint(val);
       api.sendFloat(slot, val, false);
@@ -185,7 +185,7 @@ const actionPuppets = (() => {
     box.addEventListener("pointerdown", e => {
       if (footer.contains(e.target)) return;
       ptr = e.pointerId;
-      box.setPointerCapture(e.pointerId);
+      try { box.setPointerCapture(e.pointerId); } catch {}
       const [x, y] = fromEvent(e);
       emitXY(x, y, false);
     });
@@ -211,6 +211,41 @@ const actionPuppets = (() => {
       }
     });
     box.focus({ preventScroll: true });
+    return () => {
+      if (ptr !== null) return;
+      const [x, y] = currentXY();
+      place(x, y);
+    };
+  }
+
+  function bindHold(el, isBusy, onHold) {
+    let held = false;
+    let ptr = null;
+    const down = e => {
+      if (held || isBusy()) return;
+      held = true;
+      if (e && e.pointerId !== undefined) {
+        ptr = e.pointerId;
+        try { el.setPointerCapture(e.pointerId); } catch {}
+      }
+      onHold(true);
+    };
+    const up = e => {
+      if (!held) return;
+      if (e && ptr !== null && e.pointerId !== undefined && e.pointerId !== ptr) return;
+      held = false;
+      ptr = null;
+      onHold(false);
+    };
+    el.addEventListener("pointerdown", down);
+    el.addEventListener("pointerup", up);
+    el.addEventListener("pointercancel", up);
+    el.addEventListener("keydown", e => {
+      if (e.key === " " || e.key === "Enter") { e.preventDefault(); down(); }
+    });
+    el.addEventListener("keyup", e => {
+      if (e.key === " " || e.key === "Enter") { e.preventDefault(); up(); }
+    });
   }
 
   function makeRow(item, trail, api) {
@@ -249,6 +284,7 @@ const actionPuppets = (() => {
       input.dataset.paramSlot = String(item.param ?? "");
       input.addEventListener("change", () => api.triggerToggle(item));
       label.append(makeThumb("vrc-person"), makeMeta(), state, input);
+      api.trackRow?.({ item, input, row: label, state });
       return label;
     }
     if (item.kind === "radial" && item.subParams?.length) {
@@ -269,7 +305,23 @@ const actionPuppets = (() => {
       slider.value = String(Math.round(Math.max(0, Math.min(1, val)) * 100));
       slider.setAttribute("aria-label", item.name);
       slider.dataset.radialSlot = String(slot);
+      let activeDrag = false;
       slider.addEventListener("click", e => e.stopPropagation());
+      slider.addEventListener("pointerdown", e => {
+        e.stopPropagation();
+        activeDrag = true;
+        api.setDragging?.(slot);
+        if (item.param !== undefined && item.param !== null) api.setButtonParam(item, true);
+      });
+      const finishDrag = () => {
+        if (!activeDrag) return;
+        activeDrag = false;
+        api.setDragging?.(-1);
+        if (item.param !== undefined && item.param !== null) api.setButtonParam(item, false);
+      };
+      slider.addEventListener("pointerup", finishDrag);
+      slider.addEventListener("pointercancel", finishDrag);
+      slider.addEventListener("blur", finishDrag);
       slider.addEventListener("input", () => {
         const next = Number(slider.value) / 100;
         pct.textContent = percentText(next);
@@ -280,10 +332,12 @@ const actionPuppets = (() => {
         const next = Number(slider.value) / 100;
         pct.textContent = percentText(next);
         api.sendFloat(slot, next, true);
+        finishDrag();
       });
       row.addEventListener("click", () => api.openPuppet(item));
       meta.append(top, slider);
       row.append(makeThumb("vrc-radial"), meta);
+      api.trackRadial?.({ slot, slider, pct });
       return row;
     }
     if (item.kind === "button") {
@@ -291,13 +345,7 @@ const actionPuppets = (() => {
       btn.type = "button";
       btn.title = title;
       btn.append(makeThumb("vrc-button"), makeMeta(), element("small", "row-state", "Hold"));
-      let held = false;
-      const down = () => { if (!held && !api.isBusy()) { held = true; api.setButtonParam(item, true); } };
-      const up = () => { if (held) { held = false; api.setButtonParam(item, false); } };
-      btn.addEventListener("pointerdown", down);
-      btn.addEventListener("pointerup", up);
-      btn.addEventListener("pointerleave", up);
-      btn.addEventListener("pointercancel", up);
+      bindHold(btn, api.isBusy, pressed => api.setButtonParam(item, pressed));
       return btn;
     }
     const btn = element("button", "row folder vrc-row");
@@ -361,5 +409,5 @@ const actionPuppets = (() => {
     }));
   }
 
-  return { renderRadial, renderAxis, makeRow, percentText, point, sector, fallbackFor, badgeGlyph, renderCrumbs };
+  return { renderRadial, renderAxis, makeRow, bindHold, percentText, point, sector, fallbackFor, badgeGlyph, renderCrumbs };
 })();

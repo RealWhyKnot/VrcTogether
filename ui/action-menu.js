@@ -11,8 +11,13 @@ const actionMenu = (() => {
   let puppet = null;
   let iconLoading;
   let busy = false;
-  let hovered = "";
+  let hoveredItem = null;
   let draggingSlot = -1;
+  let liveWedges = [];
+  let liveRows = [];
+  let liveRadials = [];
+  let axisUpdater = null;
+  let pageCount = 1;
   const floatState = new Map();
 
   function clearFloats() {
@@ -32,13 +37,19 @@ const actionMenu = (() => {
     const now = performance.now();
     const fire = () => {
       state.timer = 0;
-      state.next = performance.now() + 115;
+      state.next = performance.now() + 125;
       sendParam(slot, { kind: "float", value: state.value }, true);
     };
-    if (!final && now >= state.next && !state.timer) {
+    if (final) {
+      if (state.timer) {
+        clearTimeout(state.timer);
+        state.timer = 0;
+      }
+      fire();
+    } else if (now >= state.next && !state.timer) {
       fire();
     } else if (!state.timer) {
-      state.timer = setTimeout(fire, Math.max(final ? 65 : 0, state.next - now));
+      state.timer = setTimeout(fire, Math.max(0, state.next - now));
     }
   }
 
@@ -87,7 +98,7 @@ const actionMenu = (() => {
 
   function receiveIcon(slot, data) {
     if (iconLoading === slot) iconLoading = undefined;
-    if (iconCache.size >= 256) iconCache.delete(iconCache.keys().next().value);
+    if (iconCache.size >= 512) iconCache.delete(iconCache.keys().next().value);
     iconCache.set(slot, data || "");
     const nodes = iconNodes.get(slot);
     if (nodes && data) {
@@ -136,9 +147,9 @@ const actionMenu = (() => {
     const activeNow = isActive(item);
     const target = item.value ?? 1;
     if (p.value.kind === "bool") {
-      sendParam(item.param, { kind: "bool", value: !activeNow }, false);
+      sendParam(item.param, { kind: "bool", value: !p.value.value }, false, true);
     } else if (p.value.kind === "int") {
-      sendParam(item.param, { kind: "int", value: activeNow ? 0 : Math.round(target) }, false);
+      sendParam(item.param, { kind: "int", value: activeNow ? 0 : Math.round(target) }, false, true);
     } else {
       sendFloat(item.param, activeNow ? 0 : target, true);
       updateLive();
@@ -151,13 +162,27 @@ const actionMenu = (() => {
     if (!p) return;
     const target = item.value ?? 1;
     if (p.value.kind === "bool") {
-      sendParam(item.param, { kind: "bool", value: pressed ? target !== 0 : false }, false);
+      sendParam(item.param, { kind: "bool", value: pressed ? target !== 0 : false }, false, true);
     } else if (p.value.kind === "int") {
-      sendParam(item.param, { kind: "int", value: pressed ? Math.round(target) : 0 }, false);
+      sendParam(item.param, { kind: "int", value: pressed ? Math.round(target) : 0 }, false, true);
     } else {
       sendFloat(item.param, pressed ? target : 0, true);
       updateLive();
     }
+  }
+
+  function enterTrail(target, segs) {
+    if (segs && segs.length) {
+      path = [];
+      let cur = menu.items || [];
+      for (const seg of segs) {
+        const found = cur.find(n => n.kind === "subMenu" && n.name === seg);
+        if (!found) break;
+        path.push(found);
+        cur = found.items || [];
+      }
+    }
+    enterSubmenu(target);
   }
 
   function currentItems() {
@@ -232,11 +257,19 @@ const actionMenu = (() => {
     center.querySelector(".center-sub").textContent = secondary || "";
   }
 
+  function hintFor(item) {
+    if (!item) return "";
+    if (item.kind === "radial" && item.subParams?.length) return percentText(floatOf(item.subParams[0]));
+    if (item.kind === "toggle") return isActive(item) ? "On" : "Off";
+    if (item.kind === "subMenu") return "Menu";
+    return "";
+  }
+
   function makeCenter() {
     const center = element("div", "wheel-center");
     center.setAttribute("aria-hidden", "true");
     const heading = element("span", "center-title", path.at(-1)?.name || menu?.name || "Expressions");
-    const sub = element("span", "center-sub", hovered);
+    const sub = element("span", "center-sub", hintFor(hoveredItem));
     center.append(heading, sub);
     return center;
   }
@@ -293,52 +326,31 @@ const actionMenu = (() => {
     if (item.kind === "radial" && item.subParams?.length) {
       const pct = element("span", "wedge-value", percentText(floatOf(item.subParams[0])));
       pct.dataset.radialSlot = String(item.subParams[0]);
+      liveRadials.push({ slot: item.subParams[0], pct });
       content.append(pct);
     }
 
     button.append(content);
     button.addEventListener("mouseenter", () => {
-      hovered = item.name;
-      const hint = item.kind === "radial" && item.subParams?.length
-        ? percentText(floatOf(item.subParams[0]))
-        : item.kind === "toggle" ? (isActive(item) ? "On" : "Off")
-        : item.kind === "subMenu" ? "Menu" : "";
-      setCenterTitle(item.name, hint);
+      hoveredItem = item;
+      setCenterTitle(item.name, hintFor(item));
     });
     button.addEventListener("mouseleave", () => {
-      hovered = "";
+      if (hoveredItem === item) hoveredItem = null;
       setCenterTitle(path.at(-1)?.name || menu?.name || "Expressions", "");
     });
 
     if (item.kind === "subMenu") {
       button.setAttribute("role", "menuitem");
-      button.addEventListener("click", () => enterSubmenu(item));
+      button.addEventListener("click", () => slice.trail ? enterTrail(item, slice.trail) : enterSubmenu(item));
     } else if (item.kind === "toggle") {
       button.dataset.paramSlot = String(item.param ?? "");
+      liveWedges.push({ item, btn: button, ring, badge });
       button.addEventListener("click", () => triggerToggle(item));
     } else if (item.kind === "button") {
-      let pressed = false;
-      const down = () => {
-        if (pressed || busy) return;
-        pressed = true;
-        button.classList.add("is-held");
-        setButtonParam(item, true);
-      };
-      const up = () => {
-        if (!pressed) return;
-        pressed = false;
-        button.classList.remove("is-held");
-        setButtonParam(item, false);
-      };
-      button.addEventListener("pointerdown", down);
-      button.addEventListener("pointerup", up);
-      button.addEventListener("pointerleave", up);
-      button.addEventListener("pointercancel", up);
-      button.addEventListener("keydown", e => {
-        if (e.key === " " || e.key === "Enter") { e.preventDefault(); down(); }
-      });
-      button.addEventListener("keyup", e => {
-        if (e.key === " " || e.key === "Enter") { e.preventDefault(); up(); }
+      actionPuppets.bindHold(button, () => busy, pressed => {
+        button.classList.toggle("is-held", pressed);
+        setButtonParam(item, pressed);
       });
     } else {
       button.addEventListener("click", () => openPuppet(item));
@@ -348,7 +360,10 @@ const actionMenu = (() => {
 
   function searchAll(items, trail, query, out) {
     for (const item of items) {
-      const hay = (trail.join(" ") + " " + item.name).toLowerCase();
+      const pNames = [];
+      if (item.param !== undefined && item.param !== null) pNames.push(paramOf(item.param)?.name || "");
+      for (const sp of item.subParams || []) pNames.push(paramOf(sp)?.name || "");
+      const hay = (trail.join(" ") + " " + item.name + " " + pNames.join(" ").replace(/_/g, " ")).toLowerCase();
       if (item.kind !== "subMenu" && hay.includes(query)) {
         out.push({ item, trail });
       }
@@ -370,25 +385,21 @@ const actionMenu = (() => {
       setButtonParam,
       openPuppet,
       updateLive,
-      enterTrail(target, segs) {
-        if (segs.length) {
-          path = [];
-          let cur = menu.items;
-          for (const seg of segs) {
-            const found = cur.find(n => n.kind === "subMenu" && n.name === seg);
-            if (!found) break;
-            path.push(found);
-            cur = found.items || [];
-          }
-        }
-        enterSubmenu(target);
-      }
+      setDragging: s => { draggingSlot = s; },
+      trackRow: entry => liveRows.push(entry),
+      trackRadial: entry => liveRadials.push(entry),
+      enterTrail
     });
   }
 
   function draw() {
     if (!menu) return;
     iconNodes.clear();
+    liveWedges = [];
+    liveRows = [];
+    liveRadials = [];
+    axisUpdater = null;
+    hoveredItem = null;
     const wheel = byId("wheel");
     const list = byId("toggles");
     const filter = byId("toggleFilter").value.trim().toLowerCase();
@@ -399,21 +410,24 @@ const actionMenu = (() => {
     text("folder", puppet ? puppet.item.name : filter ? "Search results" : path.at(-1)?.name || menu.name || "Expressions");
 
     if (puppet) {
+      pageCount = 1;
       paginate("toggle", 0, 1);
       visible("wheel", true);
       visible("blankWheel", false);
       const api = { floatOf, mountArt, sendFloat, close: popSubmenu, setDragging: s => { draggingSlot = s; } };
       if (puppet.item.kind === "radial") actionPuppets.renderRadial(wheel, puppet.item, api);
-      else actionPuppets.renderAxis(wheel, puppet.item, api);
+      else axisUpdater = actionPuppets.renderAxis(wheel, puppet.item, api);
     } else if (filter) {
       const hits = [];
       searchAll(menu.items, [], filter, hits);
+      pageCount = Math.max(1, Math.ceil(hits.length / perPage));
+      page = Math.max(0, Math.min(page, pageCount - 1));
       const start = page * perPage;
       const sliceItems = hits.slice(start, start + perPage);
-      const slices = sliceItems.map(h => ({ item: h.item }));
+      const slices = sliceItems.map(h => ({ item: h.item, trail: h.trail }));
       wheel.replaceChildren(...slices.map((s, i) => makeWedge(s, i, slices.length)), makeCenter());
       wheel.classList.toggle("dense", slices.length >= 8);
-      list.replaceChildren(...hits.slice(0, 64).map(h => makeRow(h.item, h.trail)));
+      list.replaceChildren(...hits.slice(0, 128).map(h => makeRow(h.item, h.trail)));
       paginate("toggle", page, Math.ceil(hits.length / perPage));
       visible("wheel", hits.length > 0);
       visible("blankWheel", !hits.length);
@@ -424,6 +438,8 @@ const actionMenu = (() => {
       loadNextIcon();
       return;
     } else {
+      pageCount = Math.max(1, Math.ceil(items.length / perPage));
+      page = Math.max(0, Math.min(page, pageCount - 1));
       const start = page * perPage;
       const pageSlice = items.slice(start, start + perPage);
       const hasBack = path.length > 0 || page > 0;
@@ -458,63 +474,45 @@ const actionMenu = (() => {
           if (pct) pct.textContent = percentText(val);
         }
       }
+    } else if (axisUpdater) {
+      axisUpdater();
     }
-    for (const btn of byId("wheel").querySelectorAll(".wedge[data-param-slot]")) {
-      const slot = Number(btn.dataset.paramSlot);
-      const item = findItemDeep(menu.items, btn.dataset.name, slot);
-      if (!item) continue;
+    for (const { item, btn, ring, badge } of liveWedges) {
       const on = isActive(item);
       btn.setAttribute("aria-checked", String(on));
       btn.setAttribute("aria-disabled", String(busy));
-      const ring = btn.querySelector(".wedge-active-ring");
       if (ring) ring.hidden = !on;
-      const badge = btn.querySelector(".vrc-badge");
       if (badge) {
         badge.classList.toggle("is-active", on);
         badge.querySelector("use")?.setAttribute("href", on ? "#glyph-vrc-play-solid" : "#glyph-vrc-play");
       }
     }
-    for (const pct of byId("wheel").querySelectorAll(".wedge-value[data-radial-slot]")) {
-      pct.textContent = percentText(floatOf(Number(pct.dataset.radialSlot)));
-    }
-    for (const input of byId("toggles").querySelectorAll('input[type="checkbox"][data-param-slot]')) {
-      const slot = Number(input.dataset.paramSlot);
-      const name = input.getAttribute("aria-label");
-      const item = findItemDeep(menu.items, name, slot);
-      if (!item) continue;
+    for (const { item, input, row, state } of liveRows) {
       const on = isActive(item);
       input.checked = on;
       input.disabled = busy;
-      const row = input.closest("label");
-      row?.classList.toggle("on", on);
-      const state = row?.querySelector(".row-state");
+      row.classList.toggle("on", on);
       if (state) state.textContent = on ? "On" : "Off";
     }
-    for (const slider of byId("toggles").querySelectorAll('input[type="range"][data-radial-slot]')) {
-      const slot = Number(slider.dataset.radialSlot);
-      if (slot === draggingSlot || document.activeElement === slider) continue;
-      const val = floatOf(slot);
-      slider.value = String(Math.round(Math.max(0, Math.min(1, val)) * 100));
-      const pct = slider.closest(".radial-meta")?.querySelector(".radial-pct");
-      if (pct) pct.textContent = percentText(val);
-    }
-  }
-
-  function findItemDeep(items, name, slot) {
-    for (const item of items) {
-      if (item.name === name && item.param === slot) return item;
-      if (item.items?.length) {
-        const hit = findItemDeep(item.items, name, slot);
-        if (hit) return hit;
+    for (const entry of liveRadials) {
+      if (entry.slot === draggingSlot) continue;
+      const val = floatOf(entry.slot);
+      if (entry.slider && document.activeElement !== entry.slider) {
+        entry.slider.value = String(Math.round(Math.max(0, Math.min(1, val)) * 100));
       }
+      if (entry.pct) entry.pct.textContent = percentText(val);
     }
-    return null;
+    if (hoveredItem) setCenterTitle(hoveredItem.name, hintFor(hoveredItem));
   }
 
   function open(nextMenu) {
     clearFloats();
     const prevNames = path.map(n => n.name);
-    const sameAvatar = menu && menu.name && menu.name === nextMenu.name;
+    const sameAvatar = !!menu && (
+      (menu.name && menu.name === nextMenu.name) ||
+      (!menu.name && !nextMenu.name &&
+        (menu.items || []).map(i => i.name).join("\0") === (nextMenu.items || []).map(i => i.name).join("\0"))
+    );
     menu = nextMenu;
     params = (nextMenu.params || []).map(p => ({ name: p.name, value: { ...p.value } }));
     iconCache.clear();
@@ -552,7 +550,13 @@ const actionMenu = (() => {
     params = [];
     path = [];
     page = 0;
+    pageCount = 1;
     puppet = null;
+    liveWedges = [];
+    liveRows = [];
+    liveRadials = [];
+    axisUpdater = null;
+    hoveredItem = null;
     iconCache.clear();
     iconNodes.clear();
     iconLoading = undefined;
@@ -570,7 +574,7 @@ const actionMenu = (() => {
     draw,
     back: popSubmenu,
     prevPage() { if (page > 0) { page--; draw(); } },
-    nextPage() { page++; draw(); },
+    nextPage() { if (page + 1 < pageCount) { page++; draw(); } },
     filter() { page = 0; draw(); },
     receiveIcon,
     loadIcons: loadNextIcon,

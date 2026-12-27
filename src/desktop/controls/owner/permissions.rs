@@ -1,6 +1,7 @@
 use super::super::{
     menu,
-    protocol::{Choice, Menu},
+    protocol::{Choice, Feedback, Menu},
+    public::{self, Edit, Work},
     remember::{Access, WRONG_USER},
 };
 use super::{
@@ -8,6 +9,10 @@ use super::{
     Publish, Result, Sharing, catalog, osc,
 };
 use std::{collections::HashSet, sync::Arc};
+use vrctogether::{
+    api::{Avatar, MAX_AVATARS},
+    links::AvatarId,
+};
 
 const CHOOSE: &str = "Choose toggles or allow avatar changes.";
 
@@ -18,6 +23,114 @@ struct GrantScope {
 }
 
 impl Sharing {
+    pub(super) fn list_event(&self, ui: &Interface) -> Result<()> {
+        ui.emit(Event::PublicList {
+            items: self.public.items(),
+            revision: self.revision,
+        })
+    }
+
+    pub(super) async fn edit_public(
+        &mut self,
+        ui: &Interface,
+        action: Action,
+        channel: Option<&mut Channel>,
+    ) -> Result<()> {
+        let edit = match action {
+            Action::AddPublic { value, revision } if revision == self.revision => {
+                if let Err(message) = self.public.check_storage() {
+                    return ui.error(message);
+                }
+                let Some(id) = AvatarId::from_input(&value) else {
+                    return ui.error(public::BAD_LINK);
+                };
+                if let Err(error) = self.public.start(Work::Owner, id, &self.snapshot.id) {
+                    return ui.error(public::message(error));
+                }
+                if channel.is_some() {
+                    return Ok(());
+                }
+                match self.public.finish().await?.1 {
+                    Ok(avatar) => Edit::Add(avatar),
+                    Err(error) => return ui.error(public::message(error)),
+                }
+            }
+            Action::RemovePublic { id, revision } if revision == self.revision => Edit::Remove(id),
+            _ => return ui.error(osc::CHANGED),
+        };
+        self.apply_edit(ui, channel, edit, false).await
+    }
+
+    async fn apply_edit(
+        &mut self,
+        ui: &Interface,
+        channel: Option<&mut Channel>,
+        edit: Edit,
+        friend: bool,
+    ) -> Result<()> {
+        let full = self.public.enabled()
+            && matches!(edit, Edit::Add(_))
+            && self
+                .library
+                .as_ref()
+                .is_some_and(|lib| lib.avatars.len() >= MAX_AVATARS);
+        let result = if full {
+            Err(public::message(Feedback::ListFull).into())
+        } else {
+            self.public.edit(ui, edit).await
+        };
+        if let Err(message) = result {
+            if friend && let Some(channel) = channel {
+                return Self::reply(
+                    ui,
+                    channel,
+                    if full {
+                        Feedback::ListFull
+                    } else {
+                        Feedback::Unavailable
+                    },
+                )
+                .await;
+            }
+            return ui.error(message);
+        }
+        if let Some(channel) = channel
+            && self.public.enabled()
+        {
+            self.previews.clear();
+            self.public.merge(&mut self.library)?;
+            return self.publish(ui, channel, Publish::Edited { friend }).await;
+        }
+        self.list_event(ui)
+    }
+
+    pub(super) async fn checked(
+        &mut self,
+        ui: &Interface,
+        channel: &mut Channel,
+        work: Work,
+        result: std::result::Result<Avatar, Feedback>,
+    ) -> Result<()> {
+        let avatar = match result {
+            Ok(avatar) => avatar,
+            Err(error) if work == Work::Owner => return ui.error(public::message(error)),
+            Err(error) => return Self::reply(ui, channel, error).await,
+        };
+        if work != Work::Wear {
+            return self
+                .apply_edit(ui, Some(channel), Edit::Add(avatar), work == Work::Friend)
+                .await;
+        }
+        self.device.check(&self.snapshot.id).await?;
+        if !ui.actions.is_empty() {
+            return Self::reply(ui, channel, Feedback::Wait).await;
+        }
+        if let Err(error) = self.public.select(ui, &avatar).await {
+            return Self::reply(ui, channel, error).await;
+        }
+        self.wearing(ui, channel, avatar.id).await
+    }
+
     pub(super) fn owned(&self) -> bool {
         self.owned_enabled || self.has_owned_library()
     }
@@ -288,6 +401,7 @@ impl Sharing {
         };
         self.public.cancel();
         self.previews.cancel();
+        self.floats.clear();
         if matches!(self.pending, Some(Pending::Toggle(..) | Pending::Param(..))) {
             self.pending = None;
         }

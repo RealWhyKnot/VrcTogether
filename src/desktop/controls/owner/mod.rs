@@ -1,3 +1,4 @@
+mod floats;
 mod permissions;
 
 use super::{
@@ -8,22 +9,30 @@ use super::{
         self, Action, CONFIRM_LIMIT, Change, DURATION, Event, Feedback, Grant, INVALID, Interface,
         Packet, PublicAccess, Request, Result,
     },
-    public::{self, Edit, Roster, Work},
+    public::{Roster, Work},
     remember::Link,
     transport::{Channel, Invite, TIMEOUT},
 };
-use std::{sync::Arc, time::Duration};
+use floats::FloatQueue;
+use std::{collections::BTreeMap, sync::Arc, time::Duration};
 use tokio::time::{Instant, sleep_until};
 use vrctogether::{
-    api::{Avatar, Library, MAX_AVATARS},
+    api::Library,
     links::AvatarId,
     osc::{self, Device, Endpoint, ParamValue, Snapshot},
 };
 
 const POLL: Duration = Duration::from_secs(1);
 const SWITCH_LIMIT: Duration = Duration::from_secs(30);
-const INPUT_GAP: Duration = Duration::from_millis(140);
-const FLOAT_GAP: Duration = Duration::from_millis(60);
+const INPUT_GAP: Duration = Duration::from_millis(60);
+const MAX_TRANSIENT_POLLS: u8 = 4;
+
+fn same_param_schema(a: &BTreeMap<String, ParamValue>, b: &BTreeMap<String, ParamValue>) -> bool {
+    a.len() == b.len()
+        && a.iter()
+            .zip(b.iter())
+            .all(|((ka, va), (kb, vb))| ka == kb && va.matches_type(*vb))
+}
 
 enum Pending {
     Toggle(String, bool, Instant),
@@ -50,8 +59,9 @@ struct Sharing {
     grant: Grant,
     revision: u32,
     pending: Option<Pending>,
+    floats: FloatQueue,
+    poll_errors: u8,
     next_write: Instant,
-    next_float: Instant,
     next_wear: Instant,
     refresh: Instant,
     previews: Previews,
@@ -76,8 +86,9 @@ impl Sharing {
             grant: [0; 16],
             revision: 1,
             pending: None,
+            floats: FloatQueue::default(),
+            poll_errors: 0,
             next_write: now,
-            next_float: now,
             next_wear: now,
             refresh: now,
             previews: Previews::new(),
@@ -85,117 +96,41 @@ impl Sharing {
         })
     }
 
+    async fn write_float(&mut self, ui: &Interface, index: usize, value: f32) -> Result<()> {
+        let name = self.menu_params.get(index).ok_or(INVALID)?;
+        if let Err(err) = self.device.check(&self.snapshot.id).await {
+            if err == osc::CHANGED {
+                self.floats.clear();
+                self.refresh = Instant::now();
+                return Ok(());
+            }
+            return Err(err.into());
+        }
+        ui.permission.apply(|| {
+            self.device
+                .set_param(&self.snapshot, name, ParamValue::Float(value))
+        })?;
+        self.refresh = self
+            .refresh
+            .min(Instant::now() + Duration::from_millis(120));
+        Ok(())
+    }
+
+    async fn flush_floats(&mut self, ui: &Interface) -> Result<()> {
+        if matches!(self.pending, Some(Pending::Avatar(..))) {
+            self.floats.clear();
+            return Ok(());
+        }
+        let due = self.floats.take_due(Instant::now());
+        for (slot, value) in due {
+            self.write_float(ui, usize::from(slot), value).await?;
+        }
+        Ok(())
+    }
+
     async fn reply(ui: &Interface, channel: &mut Channel, result: Feedback) -> Result<()> {
         ui.emit(Event::Feedback { result })?;
         Packet::Feedback { result }.send(channel).await
-    }
-
-    fn list_event(&self, ui: &Interface) -> Result<()> {
-        ui.emit(Event::PublicList {
-            items: self.public.items(),
-            revision: self.revision,
-        })
-    }
-
-    async fn edit_public(
-        &mut self,
-        ui: &Interface,
-        action: Action,
-        channel: Option<&mut Channel>,
-    ) -> Result<()> {
-        let edit = match action {
-            Action::AddPublic { value, revision } if revision == self.revision => {
-                if let Err(message) = self.public.check_storage() {
-                    return ui.error(message);
-                }
-                let Some(id) = AvatarId::from_input(&value) else {
-                    return ui.error(public::BAD_LINK);
-                };
-                if let Err(error) = self.public.start(Work::Owner, id, &self.snapshot.id) {
-                    return ui.error(public::message(error));
-                }
-                if channel.is_some() {
-                    return Ok(());
-                }
-                match self.public.finish().await?.1 {
-                    Ok(avatar) => Edit::Add(avatar),
-                    Err(error) => return ui.error(public::message(error)),
-                }
-            }
-            Action::RemovePublic { id, revision } if revision == self.revision => Edit::Remove(id),
-            _ => return ui.error(osc::CHANGED),
-        };
-        self.apply_edit(ui, channel, edit, false).await
-    }
-
-    async fn apply_edit(
-        &mut self,
-        ui: &Interface,
-        channel: Option<&mut Channel>,
-        edit: Edit,
-        friend: bool,
-    ) -> Result<()> {
-        let full = self.public.enabled()
-            && matches!(edit, Edit::Add(_))
-            && self
-                .library
-                .as_ref()
-                .is_some_and(|lib| lib.avatars.len() >= MAX_AVATARS);
-        let result = if full {
-            Err(public::message(Feedback::ListFull).into())
-        } else {
-            self.public.edit(ui, edit).await
-        };
-        if let Err(message) = result {
-            if friend && let Some(channel) = channel {
-                return Self::reply(
-                    ui,
-                    channel,
-                    if full {
-                        Feedback::ListFull
-                    } else {
-                        Feedback::Unavailable
-                    },
-                )
-                .await;
-            }
-            return ui.error(message);
-        }
-        if let Some(channel) = channel
-            && self.public.enabled()
-        {
-            self.previews.clear();
-            self.public.merge(&mut self.library)?;
-            return self.publish(ui, channel, Publish::Edited { friend }).await;
-        }
-        self.list_event(ui)
-    }
-
-    async fn checked(
-        &mut self,
-        ui: &Interface,
-        channel: &mut Channel,
-        work: Work,
-        result: std::result::Result<Avatar, Feedback>,
-    ) -> Result<()> {
-        let avatar = match result {
-            Ok(avatar) => avatar,
-            Err(error) if work == Work::Owner => return ui.error(public::message(error)),
-            Err(error) => return Self::reply(ui, channel, error).await,
-        };
-        if work != Work::Wear {
-            return self
-                .apply_edit(ui, Some(channel), Edit::Add(avatar), work == Work::Friend)
-                .await;
-        }
-        self.device.check(&self.snapshot.id).await?;
-        if !ui.actions.is_empty() {
-            return Self::reply(ui, channel, Feedback::Wait).await;
-        }
-        if let Err(error) = self.public.select(ui, &avatar).await {
-            return Self::reply(ui, channel, error).await;
-        }
-        self.wearing(ui, channel, avatar.id).await
     }
 
     async fn wearing(&mut self, ui: &Interface, channel: &mut Channel, id: AvatarId) -> Result<()> {
@@ -235,17 +170,15 @@ impl Sharing {
             .await;
         }
         if let Change::SetParam(ParamValue::Float(value)) = request.change {
-            if now < self.next_float || matches!(self.pending, Some(Pending::Avatar(..))) {
+            if matches!(self.pending, Some(Pending::Avatar(..))) {
                 return Ok(());
             }
-            self.next_float = now + FLOAT_GAP;
-            let name = self.menu_params.get(index).ok_or(INVALID)?;
-            self.device.check(&self.snapshot.id).await?;
-            ui.permission.apply(|| {
-                self.device
-                    .set_param(&self.snapshot, name, ParamValue::Float(value))
-            })?;
-            self.refresh = Instant::now() + Duration::from_millis(120);
+            if index >= self.menu_params.len() {
+                return Err(INVALID.into());
+            }
+            if self.floats.push(request.slot, value, now) {
+                self.write_float(ui, index, value).await?;
+            }
             return Ok(());
         }
         if self.pending.is_some() || self.public.busy() || now < self.next_write {
@@ -322,10 +255,18 @@ impl Sharing {
 
     async fn refresh(&mut self, ui: &Interface, channel: &mut Channel) -> Result<()> {
         let next = match self.device.snapshot().await {
-            Ok(snapshot) => snapshot,
+            Ok(snapshot) => {
+                self.poll_errors = 0;
+                snapshot
+            }
             Err(_) if matches!(&self.pending, Some(Pending::Avatar(_, until)) if *until > Instant::now()) =>
             {
                 self.refresh = Instant::now() + Duration::from_millis(500);
+                return Ok(());
+            }
+            Err(osc::UNREADABLE | osc::CHANGED) if self.poll_errors < MAX_TRANSIENT_POLLS => {
+                self.poll_errors += 1;
+                self.refresh = Instant::now() + Duration::from_millis(350);
                 return Ok(());
             }
             Err(message) => return Err(message.into()),
@@ -341,7 +282,7 @@ impl Sharing {
         }
         if switched_avatar
             || !next.toggles.keys().eq(self.snapshot.toggles.keys())
-            || !next.params.keys().eq(self.snapshot.params.keys())
+            || !same_param_schema(&next.params, &self.snapshot.params)
         {
             if switched_avatar
                 && self.library.is_none()
@@ -366,8 +307,12 @@ impl Sharing {
             } else {
                 self.selected.retain(|name| next.toggles.contains_key(name));
             }
+            let waiting_params = switched_avatar && next.params.is_empty();
             self.snapshot = next;
             self.publish(ui, channel, Publish::Refresh).await?;
+            if waiting_params {
+                self.refresh = Instant::now() + Duration::from_millis(250);
+            }
             if let Some(status) = switching {
                 Self::reply(ui, channel, status).await?;
             }
@@ -411,7 +356,8 @@ impl Sharing {
             }
             _ => None,
         };
-        if changed || result.is_some() {
+        let toggle_done = result.is_some() && matches!(self.pending, Some(Pending::Toggle(..)));
+        if changed || toggle_done {
             let values = self
                 .selected
                 .iter()
@@ -432,6 +378,9 @@ impl Sharing {
         }
         if let Some(feedback) = result {
             self.pending = None;
+            if matches!(feedback, Feedback::Updated) {
+                self.next_write = Instant::now();
+            }
             Self::reply(ui, channel, feedback).await?;
         }
         Ok(())
@@ -456,6 +405,12 @@ impl Sharing {
                     tokio::time::timeout_at(deadline, update).await.map_err(|_| TIMEOUT)??;
                 }
                 _ = heartbeat.tick() => channel.send(&[0]).await?,
+                () = async {
+                    match self.floats.next_due() {
+                        Some(due) => sleep_until(due).await,
+                        None => std::future::pending::<()>().await,
+                    }
+                } => self.flush_floats(ui).await?,
                 () = sleep_until(self.refresh) => self.refresh(ui, &mut channel).await?,
                 done = self.public.finish() => {
                     let (work, result) = done?;
