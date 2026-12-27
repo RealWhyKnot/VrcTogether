@@ -48,6 +48,11 @@ pub(super) async fn connected(
     }
 }
 
+pub(super) enum Restored {
+    Fresh(Option<Arc<Library>>),
+    Cached(Option<Arc<Library>>),
+}
+
 pub(super) async fn restore(
     link: &Link,
     current: &AvatarId,
@@ -55,29 +60,43 @@ pub(super) async fn restore(
     agent: Option<String>,
     ui: &Interface,
     channel: &mut Channel,
-) -> Result<Option<Arc<Library>>> {
+) -> Result<Restored> {
     let access = link.access.as_ref().ok_or(INVALID)?;
     if !access.allows_owned() {
-        return Ok(None);
+        return Ok(Restored::Fresh(None));
     }
-    let library = if let Some((_, user)) = account {
+    if let Some((api, user)) = account {
         if user != &access.user {
             return Err(WRONG_USER.into());
         }
-        let library = connected(account, current, channel).await?;
-        if !access.owned || access.avatars != library.avatars {
-            let mut refreshed = link.clone();
-            let saved = refreshed.access.as_mut().ok_or(INVALID)?;
-            saved.owned = true;
-            saved.avatars = library.avatars.clone();
-            ui.store.save(refreshed, &ui.permission).await?;
+        match connected(account, current, channel).await {
+            Ok(library) => {
+                if !access.owned || access.avatars != library.avatars {
+                    let mut refreshed = link.clone();
+                    let saved = refreshed.access.as_mut().ok_or(INVALID)?;
+                    saved.owned = true;
+                    saved.avatars = library.avatars.clone();
+                    ui.store.save(refreshed, &ui.permission).await?;
+                }
+                return Ok(Restored::Fresh(
+                    (!library.avatars.is_empty()).then(|| Arc::new(library)),
+                ));
+            }
+            Err(_) if !access.avatars.is_empty() => {
+                let library = Library::from_avatars(access.avatars.clone(), Some(api.clone()))
+                    .map_err(Failure::message)?;
+                return Ok(Restored::Cached(Some(Arc::new(library))));
+            }
+            Err(error) => return Err(error),
         }
-        library
-    } else if access.avatars.is_empty() {
-        return Ok(None);
-    } else {
-        let public = agent.and_then(|agent| Api::new(ORIGIN, &agent).ok());
-        Library::from_avatars(access.avatars.clone(), public).map_err(Failure::message)?
-    };
-    Ok((!library.avatars.is_empty()).then(|| Arc::new(library)))
+    }
+    if access.avatars.is_empty() {
+        return Ok(Restored::Cached(None));
+    }
+    let public = agent.and_then(|agent| Api::new(ORIGIN, &agent).ok());
+    let library =
+        Library::from_avatars(access.avatars.clone(), public).map_err(Failure::message)?;
+    Ok(Restored::Cached(
+        (!library.avatars.is_empty()).then(|| Arc::new(library)),
+    ))
 }

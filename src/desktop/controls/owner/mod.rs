@@ -1,8 +1,11 @@
 mod floats;
+mod library;
 mod permissions;
 
+pub(super) use library::Timing;
+
 use super::{
-    catalog::{self, Account},
+    catalog::{self, Account, Restored},
     menu,
     previews::Previews,
     protocol::{
@@ -14,6 +17,7 @@ use super::{
     transport::{Channel, Invite, TIMEOUT},
 };
 use floats::FloatQueue;
+use library::AutoRefresh;
 use std::{collections::BTreeMap, sync::Arc, time::Duration};
 use tokio::time::{Instant, sleep_until};
 use vrctogether::{
@@ -64,12 +68,18 @@ struct Sharing {
     next_write: Instant,
     next_wear: Instant,
     refresh: Instant,
+    auto_refresh: AutoRefresh,
     previews: Previews,
     remembered: bool,
 }
 
 impl Sharing {
-    async fn open(endpoint: Endpoint, ui: &Interface, account: Option<&Account>) -> Result<Self> {
+    async fn open(
+        endpoint: Endpoint,
+        ui: &Interface,
+        account: Option<&Account>,
+        timing: Timing,
+    ) -> Result<Self> {
         let device = Device::connect(endpoint).await?;
         let snapshot = device.snapshot().await?;
         let now = Instant::now();
@@ -91,6 +101,7 @@ impl Sharing {
             next_write: now,
             next_wear: now,
             refresh: now,
+            auto_refresh: AutoRefresh::new(timing, now),
             previews: Previews::new(),
             remembered: false,
         })
@@ -253,7 +264,12 @@ impl Sharing {
         Ok(())
     }
 
-    async fn refresh(&mut self, ui: &Interface, channel: &mut Channel) -> Result<()> {
+    async fn refresh(
+        &mut self,
+        ui: &Interface,
+        channel: &mut Channel,
+        account: Option<&Account>,
+    ) -> Result<()> {
         let next = match self.device.snapshot().await {
             Ok(snapshot) => {
                 self.poll_errors = 0;
@@ -309,6 +325,9 @@ impl Sharing {
             }
             let waiting_params = switched_avatar && next.params.is_empty();
             self.snapshot = next;
+            if switched_avatar {
+                self.note_avatar_switch(account, &self.snapshot.id.clone());
+            }
             self.publish(ui, channel, Publish::Refresh).await?;
             if waiting_params {
                 self.refresh = Instant::now() + Duration::from_millis(250);
@@ -397,6 +416,7 @@ impl Sharing {
         self.publish(ui, &mut channel, Publish::Grant).await?;
         let mut heartbeat = protocol::heartbeat();
         loop {
+            self.flush_pending_library(ui, &mut channel).await?;
             tokio::select! {
                 biased;
                 () = sleep_until(deadline) => return Err(TIMEOUT.into()),
@@ -411,7 +431,16 @@ impl Sharing {
                         None => std::future::pending::<()>().await,
                     }
                 } => self.flush_floats(ui).await?,
-                () = sleep_until(self.refresh) => self.refresh(ui, &mut channel).await?,
+                () = sleep_until(self.refresh) => self.refresh(ui, &mut channel, account).await?,
+                () = sleep_until(self.auto_refresh.next_due()), if self.owned_enabled && account.is_some() && self.auto_refresh.can_start() && self.pending.is_none() => {
+                    if let Some(acct) = account {
+                        self.auto_refresh.start(acct, self.snapshot.id.clone());
+                    }
+                }
+                done = self.auto_refresh.finish() => {
+                    let applied = self.library_done(ui, &mut channel, done);
+                    tokio::time::timeout_at(deadline, applied).await.map_err(|_| TIMEOUT)??;
+                }
                 done = self.public.finish() => {
                     let (work, result) = done?;
                     let checked = self.checked(ui, &mut channel, work, result);
@@ -458,8 +487,9 @@ pub(super) async fn run(
     account: Option<Account>,
     ui: &mut Interface,
 ) -> Result<()> {
-    let mut sharing = Sharing::open(endpoint, ui, account.as_ref()).await?;
+    let mut sharing = Sharing::open(endpoint, ui, account.as_ref(), Timing::DEFAULT).await?;
     sharing.prepare(ui, account.as_ref()).await?;
+    sharing.auto_refresh.reset(Instant::now());
     ui.emit(Event::Loading { library: false })?;
     let invite = Invite::create(relay).await?;
     ui.emit(Event::Invite {
@@ -485,7 +515,7 @@ pub(super) async fn edit(
 ) -> Result<()> {
     let access = link.access.as_ref().ok_or(INVALID)?;
     link.check(ui.user.as_ref())?;
-    let mut sharing = Sharing::open(endpoint, ui, account.as_ref()).await?;
+    let mut sharing = Sharing::open(endpoint, ui, account.as_ref(), Timing::DEFAULT).await?;
     sharing.remembered = true;
     sharing.all_toggles = access.all_toggles;
     sharing.owned_enabled = access.allows_owned();
@@ -508,15 +538,27 @@ pub(super) async fn resume(
     link: Arc<Link>,
     ui: &mut Interface,
 ) -> Result<()> {
+    resume_with_timing(relay, endpoint, account, agent, link, ui, Timing::DEFAULT).await
+}
+
+pub(super) async fn resume_with_timing(
+    relay: &str,
+    endpoint: Endpoint,
+    account: Option<Account>,
+    agent: Option<String>,
+    link: Arc<Link>,
+    ui: &mut Interface,
+    timing: Timing,
+) -> Result<()> {
     let access = link.access.as_ref().ok_or(INVALID)?;
     link.check(ui.user.as_ref())?;
     let mut channel = Invite::resume(relay, link.secret, true).await?;
-    let mut sharing = Sharing::open(endpoint, ui, account.as_ref()).await?;
+    let mut sharing = Sharing::open(endpoint, ui, account.as_ref(), timing).await?;
     sharing.all_toggles = access.all_toggles;
     sharing.owned_enabled = access.allows_owned();
     sharing.selected = access.selection(&sharing.snapshot);
     sharing.remembered = true;
-    sharing.library = catalog::restore(
+    let restored = catalog::restore(
         &link,
         &sharing.snapshot.id,
         account.as_ref(),
@@ -525,6 +567,16 @@ pub(super) async fn resume(
         &mut channel,
     )
     .await?;
+    match restored {
+        Restored::Fresh(library) => {
+            sharing.library = library;
+            sharing.auto_refresh.reset(Instant::now());
+        }
+        Restored::Cached(library) => {
+            sharing.library = library;
+            sharing.auto_refresh.schedule_soon(Instant::now());
+        }
+    }
     sharing.public.access = access.public;
     sharing.public.merge(&mut sharing.library)?;
     sharing.live(ui, channel, account.as_ref()).await

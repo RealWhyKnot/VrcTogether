@@ -464,6 +464,7 @@ impl Sharing {
         }
         let fresh = avatars != self.owned() || public != self.public.access || added.is_some();
         if fresh {
+            self.auto_refresh.reset(tokio::time::Instant::now());
             self.previews.clear();
             self.owned_enabled = avatars;
             if !avatars || added.is_some() {
