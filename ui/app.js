@@ -36,8 +36,8 @@ function renderFeatures(next) {
   visible("party", partyEnabled);
   visible("home", homeEnabled);
   visible("steamOptions", homeEnabled);
-  text("stopHint", next.controlsActive ? "Turning this off ends the current session" : "Share toggles and switch avatars");
-  text("homeHintFeature", next.settings.pendingSteamUser ? "Turning this off cancels the Steam change" : "Save an instance and redirect Go Home");
+  text("stopHint", next.controlsActive ? "Ends active session" : "");
+  text("homeHintFeature", next.settings.pendingSteamUser ? "Cancels pending Steam change" : "");
   visible("avatars", avatarsEnabled);
   const onlyAvatars = !partyEnabled && !homeEnabled;
   visible("featureStart", onlyAvatars);
@@ -50,9 +50,8 @@ function renderFeatures(next) {
   avatars.querySelector("span").textContent = onlyAvatars ? "Open avatar controls" : "Avatars";
   if (onlyAvatars) {
     byId("featureStart").querySelector("use").setAttribute("href", avatarsEnabled ? "#glyph-avatar" : "#glyph-settings");
-    text("featureTitle", avatarsEnabled ? "Share with a friend" : "All features are off");
-    text("featureHint", avatarsEnabled ? "Share your avatar or control theirs." :
-      "Choose what you want to use.");
+    text("featureTitle", avatarsEnabled ? "Avatar controls" : "No features enabled");
+    text("featureHint", "");
   }
   visible("copyWorld", !onlyAvatars && !!next.worldLink && !(homeEnabled && next.atHome));
   if (!partyEnabled && byId("picker").open) byId("picker").close();
@@ -112,7 +111,7 @@ function render(next) {
   control("checkUpdate", u.busy ? "Checking…" : u.ready ? "Update and restart" : "Check for updates",
     u.busy || (!!u.ready && (next.running || next.steamBusy)));
   const installHint = next.running ? "Close VRChat to install." : next.steamBusy ? "Waiting for Steam." : "";
-  text("updateStatus", !u.available ? "Updates require a signed release." : u.ready ? installHint : u.message);
+  text("updateStatus", !u.available ? "" : u.ready ? installHint : u.message);
   if (!next.account && previous?.account) {
     selectResult(null);
     byId("directoryList").replaceChildren();
@@ -246,7 +245,7 @@ function confirmAction(title, message, button, action, returnTo, contextLabel) {
 
 function confirmRemoval(id, returnTo) {
   const member = state.party.find(f => f.id === id);
-  confirmAction("Remove from party?", "Your VRChat friends list won’t change.", "Remove",
+  confirmAction("Remove from party?", "", "Remove",
     { kind: "removeFriend", id }, returnTo, member?.name);
 }
 
@@ -351,7 +350,7 @@ click("remove", () => {
   if (editing === "friend") {
     confirmRemoval(editingFriendId, returnToEditor);
   } else {
-    confirmAction("Remove shared home?", "Go Home will stop redirecting to this instance.", "Remove",
+    confirmAction("Remove shared home?", "Turns off Redirect Go Home.", "Remove",
       { kind: "removeHome" }, returnToEditor);
   }
 });
@@ -393,9 +392,9 @@ function copyError() {
 copyLink(byId("copy"), () => instanceLink(state.settings.home?.link), "Home link copied", copyError);
 copyLink(byId("copyWorld"), () => instanceLink(state.worldLink), "Instance link copied", copyError);
 
-click("repair", () => confirmAction("Restore settings?", "We’ll back up the damaged file first.", "Repair", { kind: "repair" }));
+click("repair", () => confirmAction("Restore settings?", "Damaged file is backed up first.", "Repair", { kind: "repair" }));
 click("sign", () => state.account
-  ? confirmAction("Sign out of VRC Together?", "Sign in again to send invites.", "Sign out", { kind: "signOut" })
+  ? confirmAction("Sign out?", "Removes saved VRChat sign-in.", "Sign out", { kind: "signOut" })
   : login());
 
 for (const button of document.querySelectorAll("[data-close]")) {
@@ -418,7 +417,7 @@ byId("file").addEventListener("change", async event => {
   try {
     const content = await file.text();
     if (!byId("preferences").hidden && !document.querySelector("dialog[open]")) {
-      confirmAction("Import settings?", "This can replace your home and update party settings.", "Import", { kind: "import", text: content });
+      confirmAction("Import settings?", "Replaces current home and party settings.", "Import", { kind: "import", text: content });
     }
   } catch (error) {
     if (!(error instanceof DOMException)) throw error;

@@ -3,6 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
   <title>VRC Together</title>
   <link rel="icon" href="mark.svg">
   <link rel="stylesheet" href="theme.css">
@@ -61,7 +62,7 @@
           <button type="button" class="quiet end" id="addFriend" title="Add friends" aria-label="Add friends" hidden><svg aria-hidden="true"><use href="#glyph-plus"></use></svg>Add</button>
           <button type="button" class="primary invite" id="invite">Add friends</button>
         </div>
-        <p id="partyEmpty" class="empty">Pick who to invite when you change worlds.</p>
+        <p id="partyEmpty" class="empty">No friends added.</p>
         <ul id="partyList" class="roster" aria-label="Party members" hidden></ul>
         <div id="partyOptions" class="options" hidden>
           <label class="line switch">
@@ -82,7 +83,7 @@
           <button type="button" id="copy" class="quiet copy end" title="Copy home link" aria-label="Copy home link"><svg aria-hidden="true"><use href="#glyph-copy"></use></svg><span id="copyLabel">Copy link</span></button>
           <button type="button" id="openHome">Set home</button>
         </div>
-        <p id="homeEmpty" class="empty">Choose where Go Home takes you in VRChat.</p>
+        <p id="homeEmpty" class="empty">No home set.</p>
         <label id="homeOption" class="line switch" title="Confirm the move in VRChat" hidden>
           <span>Redirect Go Home</span>
           <input type="checkbox" role="switch" id="redirectHome">
@@ -124,7 +125,7 @@
           <button type="button" id="steam" class="end">Set home</button>
         </div>
         <div class="line">
-          <span>Previous settings</span>
+          <span>Import settings</span>
           <button type="button" id="import" class="end">Import file</button>
           <input type="file" id="file" accept=".json" hidden>
         </div>
@@ -137,14 +138,13 @@
           </div>
           <button type="button" id="checkUpdate" class="end">Check for updates</button>
         </div>
-        <label class="line switch" id="updateOption">
-          <span>Automatic updates<small>Installs on quit when VRChat is closed</small></span>
+        <label class="line switch" id="updateOption" title="Installs on quit when VRChat is closed">
+          <span>Automatic updates</span>
           <input type="checkbox" role="switch" id="autoUpdates">
         </label>
       </div>
-      <div class="section line">
-        <span class="detail">Closing the window keeps the app in the tray.</span>
-        <button id="quit" type="button">Quit</button>
+      <div class="section line quit-row">
+        <button id="quit" type="button" class="end">Quit</button>
       </div>
     </section>
     <p id="error" class="error" role="alert"></p>
@@ -175,15 +175,15 @@
   <dialog id="features" aria-labelledby="featuresTitle">
     <h2 id="featuresTitle">Features</h2>
     <label class="line switch">
-      <span>Party<small>Invite friends and follow their invites</small></span>
+      <span>Party</span>
       <input type="checkbox" role="switch" id="partyEnabled">
     </label>
     <label class="line switch">
-      <span>Shared home<small id="homeHintFeature">Save an instance and redirect Go Home</small></span>
+      <span>Shared home<small id="homeHintFeature"></small></span>
       <input type="checkbox" role="switch" id="homeEnabled">
     </label>
     <label class="line switch">
-      <span>Avatar controls<small id="stopHint">Share toggles and switch avatars</small></span>
+      <span>Avatar controls<small id="stopHint"></small></span>
       <input type="checkbox" role="switch" id="avatarsEnabled">
     </label>
     <p class="error" role="alert" id="featuresError"></p>
@@ -210,7 +210,7 @@
     </div>
     <div id="pickerSignIn" class="line picker-hint" hidden>
       <svg class="symbol" aria-hidden="true"><use href="#glyph-users"></use></svg>
-      <span class="grow">Choose from VRChat friends</span>
+      <span class="grow">VRChat friends</span>
       <button type="button" id="pickerLogin">Sign in</button>
     </div>
     <form id="manualForm" novalidate hidden>
@@ -248,7 +248,7 @@
       <label class="field">Name (optional)
         <input type="text" id="nickname" maxlength="80" autocomplete="off" spellcheck="false" aria-describedby="fieldError">
       </label>
-      <p id="homeHint" hidden>Saving turns on Redirect Go Home.</p>
+      <p id="homeHint" hidden>Enables Redirect Go Home.</p>
       <p id="fieldError" role="alert" class="error"></p>
       <div class="line actions">
         <button type="button" id="remove" class="text danger">Remove</button>

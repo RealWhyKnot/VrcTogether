@@ -95,8 +95,7 @@ const publicAvatars = (() => {
     find.hidden = rows.length <= 8;
     if (find.hidden) find.value = "";
     filter();
-    text("publicHint", context.saved && paused ? "List changes apply when you reconnect." :
-      sharing ? "Your friend sees changes right away." : "Only you can see this list.");
+    text("publicHint", "");
   }
 
   function open(first = false) {
@@ -117,7 +116,7 @@ const publicAvatars = (() => {
       byId("library").querySelector(".browse").prepend(dialog);
       visible("noPublicMatches", false);
       list.hidden = true;
-      text("publicHint", "Adding an avatar won’t switch to it.");
+      text("publicHint", "");
     }
     ready();
     dialog.show();

@@ -7,10 +7,10 @@
   --slate-400: #9ba5b7;
   --slate-500: #64748b;
   --slate-600: #475569;
-  --slate-700: #353d50;
-  --slate-800: #222631;
-  --slate-900: #191c24;
-  --slate-950: #111318;
+  --slate-700: #2b3242;
+  --slate-800: #1f2532;
+  --slate-900: #171b24;
+  --slate-950: #101319;
   --sky-300: #56c8fa;
   --sky-400: #38bdf8;
   --sky-700: #0369a1;
@@ -66,7 +66,7 @@ h2, strong { font-size: var(--title); }
 small, .detail, p { color: var(--muted); font-size: var(--small); }
 small, .detail { display: block; }
 p { text-wrap: pretty; overflow-wrap: anywhere; }
-p:empty { display: none; }
+p:empty, small:empty { display: none; }
 .error, .danger { color: var(--danger); }
 input::placeholder { color: var(--muted); }
 button, input {
@@ -75,10 +75,11 @@ button, input {
   color: inherit;
   background: var(--surface);
   border-radius: var(--radius);
-  border: 1px solid var(--edge);
+  border: 1px solid var(--rule);
   padding: 4px 12px;
   touch-action: manipulation;
 }
+input { border-color: var(--edge); }
 button {
   display: inline-flex;
   flex: none;
@@ -89,6 +90,7 @@ button {
   font-weight: 560;
   cursor: pointer;
 }
+button:not(.primary, .icon, .text, .quiet):enabled { background: var(--hover); }
 button:disabled { cursor: default; color: var(--muted); background: var(--hover); border-color: var(--rule); }
 .icon:disabled, .text:disabled { background: transparent; border-color: transparent; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
@@ -151,9 +153,9 @@ button svg, .symbol {
   button:not(:focus-visible) { transition: color 120ms var(--ease), background-color 120ms var(--ease); }
 }
 @media (hover: hover) {
-  button:enabled:hover { background: var(--hover); }
-  .primary:enabled:hover { background: var(--accent-hover); }
-  .icon:enabled:hover, .quiet:enabled:hover { color: var(--accent); background: var(--highlight); }
+  button:enabled:hover { background: var(--hover); border-color: var(--edge); }
+  .primary:enabled:hover { background: var(--accent-hover); border-color: transparent; }
+  .icon:enabled:hover, .quiet:enabled:hover { color: var(--accent); background: var(--highlight); border-color: transparent; }
   .switch:hover input:enabled { border-color: var(--accent); }
 }
 button:enabled:active, .primary:enabled:active { background: var(--rule); color: var(--text); }

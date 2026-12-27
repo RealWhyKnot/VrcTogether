@@ -453,7 +453,7 @@ const actionMenu = (() => {
       visible("blankWheel", !items.length);
       visible("noMatches", false);
       text("noToggles", "No controls shared");
-      text("toggleHint", items.length ? "" : "Your friend can share controls while you’re connected.");
+      text("toggleHint", "");
       text("toggleCount", items.length + (items.length === 1 ? " item" : " items"));
     }
     loadNextIcon();

@@ -35,7 +35,6 @@
     "active": true,
     "targets": ["nsis"],
     "icon": ["icons/icon.ico", "icons/icon.png"],
-    "licenseFile": "LICENSE",
     "resources": ["LICENSE", "third_party/*.txt"],
     "publisher": "VRC Together contributors",
     "category": "Utility",

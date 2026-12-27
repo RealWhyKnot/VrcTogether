@@ -54,7 +54,7 @@ function display(panel) {
     dialog.showModal();
   }
   const editing = sharing && context.saved && paused;
-  text("title", editing ? "Edit access" : !active ? "Avatar controls" : sharing ? "Sharing my avatar" : "Friend’s avatar");
+  text("title", editing ? "Edit access" : !active ? "Avatar controls" : sharing ? "Sharing avatar" : "Friend’s avatar");
   text("identity", sharing ? context.account || "VRChat" : "");
   sessionClock();
   visible("joinFriend", !context.saved && !active && panel === "expressions");
@@ -90,7 +90,7 @@ function sessionClock() {
 
 function countdown(seconds) {
   const deadline = Date.now() + seconds * 1000;
-  const label = seconds === 300 ? "Invite expires in " : "Time to approve ";
+  const label = seconds === 300 ? "Expires in " : "Timeout ";
   function update() {
     const left = Math.max(0, Math.ceil((deadline - Date.now()) / 1000));
     text("remaining", label + Math.floor(left / 60) + ":" + String(left % 60).padStart(2, "0"));
@@ -109,27 +109,27 @@ function waiting(message) {
 
 function configure() {
   byId("host").disabled = !context.available;
-  text("oscHint", context.available ? "Choose what your friend can control." :
-    context.running ? "In VRChat’s Action Menu, turn on OSC → Enabled." : "Start VRChat and enable OSC.");
+  text("oscHint", context.available ? "" :
+    context.running ? "Enable OSC in VRChat." : "Start VRChat with OSC.");
 }
 
 function savedScreen() {
   const invalid = context.saved === "invalid";
-  text("savedTitle", invalid ? "Can’t read saved access" : paused ? "Connection paused" :
-    context.ready ? "Waiting for your friend" : "Waiting for VRChat");
-  text("savedHint", invalid ? "Forget this connection and pair again." :
-    paused ? "Reopen this window or start a new VRChat session." :
-    !context.ready ? "Use the original VRChat account with OSC enabled." :
-    attempts ? "Trying to reconnect…" : "Reconnecting automatically");
-  text("accessTitle", invalid ? "Saved on this PC" : context.saved === "owner" ? "Friend access" : "Friend’s avatar");
+  text("savedTitle", invalid ? "Saved link unreadable" : paused ? "Paused" :
+    context.ready ? "Waiting for friend" : "Waiting for VRChat");
+  text("savedHint", invalid ? "Remove this link and pair again." :
+    paused ? "" :
+    !context.ready ? "Start VRChat with OSC." :
+    attempts ? "Reconnecting…" : "Auto-reconnecting");
+  text("accessTitle", invalid ? "Saved link" : context.saved === "owner" ? "Shared access" : "Friend’s avatar");
   const access = context.access;
-  const scope = invalid ? ["This link can’t reconnect."] : access ?
-    [access.allToggles ? "All toggles on any avatar" : access.toggles === 1 ? "1 saved toggle" : access.toggles + " saved toggles",
-      (access.owned || access.avatars) ? "Owned avatars on" : "Owned avatars off",
-      access.public?.add ? "Can add public avatars" : access.public?.share ? "Public avatars on" : ""] :
-    ["Your friend chooses which controls to share."];
+  const scope = invalid ? ["Link unreadable."] : access ?
+    [access.allToggles ? "All toggles" : access.toggles === 1 ? "1 saved toggle" : access.toggles + " saved toggles",
+      (access.owned || access.avatars) ? "Owned avatars" : "Owned avatars off",
+      access.public?.add ? "Public avatars (can add)" : access.public?.share ? "Public avatars" : ""] :
+    ["Controlled by host"];
   byId("savedScope").replaceChildren(...scope.filter(Boolean).map(value => element("li", "", value)));
-  visible("savedExpiry", !invalid);
+  visible("savedExpiry", false);
   visible("resume", context.ready && !role);
   visible("editAccess", paused && context.ready && !role && context.saved === "owner");
   display("saved");
@@ -253,7 +253,7 @@ async function stop(reason) {
     attempts = 0;
     clearSession();
     if (join) byId("code").focus();
-    if (forget) notifyUser("Friend forgotten. A new invite is required.");
+    if (forget) notifyUser("Saved link removed.");
   } catch (error) {
     if (forget) {
       paused = true;
@@ -358,22 +358,21 @@ function confirmFriend(data) {
   invite = undefined;
   number = data.number;
   text("digits", number.slice(0, 3) + " " + number.slice(3));
-  text("checkHint", data.owner ? "Allow control only if your numbers match."
-    : "Read these six digits aloud.");
-  text("pairTitle", data.owner ? "Friend access" : "Waiting for approval");
+  text("checkHint", data.owner ? "Confirm both screens match." : "Waiting for host.");
+  text("pairTitle", data.owner ? "Shared access" : "Waiting for approval");
   visible("rememberOption", data.owner && data.remember);
   byId("remember").checked = false;
   byId("remember").disabled = !data.remember;
-  text("duration", data.owner ? data.remember ? "One hour" : "One hour · Reconnect unavailable" : "");
-  if (!data.owner) text("grant", data.remember ? "Reconnect if your friend allows it." : "Access lasts up to one hour.");
+  text("duration", data.owner ? (data.remember ? "1 hour" : "1 hour · Remember unavailable") : "");
+  if (!data.owner) text("grant", data.remember ? "Auto-reconnect requested" : "1 hour");
   byId("approve").disabled = false;
   if (data.owner) {
     const { selection, allToggles, avatars, public: access } = expressions.choices();
     const grants = [];
-    if (allToggles) grants.push("All toggles on any avatar");
+    if (allToggles) grants.push("All toggles");
     else if (selection.length) grants.push(selection.length + (selection.length === 1 ? " toggle" : " toggles"));
     if (avatars) grants.push("Owned avatars");
-    if (access.share) grants.push(access.add ? "Switch and add public avatars" : "Switch between listed public avatars");
+    if (access.share) grants.push(access.add ? "Switch & add public avatars" : "Public avatars");
     text("grant", grants.join("\n"));
   }
   display("confirm");
@@ -426,7 +425,7 @@ function receive(data) {
       expressions.open(data, true);
       display("expressions");
       if (restored) byId("share").focus({ preventScroll: true });
-      if (changedAvatar) notifyUser("No toggles shared. Choose any you want to allow.");
+      if (changedAvatar) notifyUser("No toggles selected.");
       break;
     }
     case "publicList":
@@ -434,15 +433,15 @@ function receive(data) {
       publicAvatars.update(data);
       break;
     case "loading":
-      waiting(data.library ? "Loading owned avatars…" : "Creating invite…");
+      waiting(data.library ? "Loading avatars…" : "Creating invite…");
       break;
     case "invite":
       invite = data.code;
       byId("copyCode").disabled = false;
-      text("pairTitle", "Waiting for your friend");
-      text("grant", "Compare numbers when they join.");
-      text("duration", "You decide when to allow control.");
-      text("copyText", "Copy invite code");
+      text("pairTitle", "Waiting for friend");
+      text("grant", "");
+      text("duration", "");
+      text("copyText", "Copy code");
       display("invite");
       break;
     case "confirm":
@@ -516,7 +515,7 @@ click("confirmForget", () => {
   stop("forget");
 });
 byId("remember").addEventListener("change", () => {
-  text("duration", byId("remember").checked ? "Until you forget this friend" : "One hour");
+  text("duration", byId("remember").checked ? "Until forgotten" : "1 hour");
 });
 click("cancel", () => stop("cancel"));
 byId("pairing").addEventListener("cancel", event => {

@@ -10,7 +10,7 @@
   min-width: 0;
   min-height: 0;
   padding: var(--space);
-  background: var(--canvas) radial-gradient(ellipse, #173337, transparent 72%);
+  background: var(--stage);
 }
 #expressions[data-vrc-menu="true"] .stage {
   background: #0e1015;
@@ -63,18 +63,15 @@
   border-radius: 50%;
   overflow: hidden;
   container-type: inline-size;
-  background: #1b5559;
-  box-shadow: 0 0 0 2px #238286, 0 0 16px #0004;
+  background: #222733;
+  box-shadow: 0 0 0 1px #2e3545, 0 12px 32px #0006;
 }
 #wheel::after {
   content: "";
   position: absolute;
   inset: 31%;
-  background: radial-gradient(circle,
-    #22353e 0 11%, #305661 12% 14%, #22353e 15% 24%,
-    #305661 25% 27%, #22353e 28% 37%, #305661 38% 40%, #3c4048 41%);
-  box-shadow: 0 0 10px 2px #008080;
-  border: 2px solid #16777b;
+  background: #14171f;
+  border: 1px solid #2b3140;
   border-radius: 50%;
 }
 #wheel.vrc-wheel {
@@ -128,17 +125,16 @@
   padding: 0;
   border-radius: 50%;
   color: var(--text);
-  background: radial-gradient(#0b6664, #193839 71%);
-  text-shadow: 0 1px 3px #000a;
+  background: #161a22;
 }
-.wedge[aria-checked=true] { background: radial-gradient(#057376 25%, #146061 70%); }
+.wedge[aria-checked=true] { background: #143640; }
 .wedge:enabled:hover, .wedge:enabled:focus-visible {
-  background: radial-gradient(#0a9192, #105259 70%);
-  box-shadow: inset 0 0 0 4px var(--accent);
+  background: #233342;
+  box-shadow: inset 0 0 0 3px var(--accent);
   outline: none;
 }
 .wedge:enabled:focus-visible .wedge-name { text-decoration: underline; text-underline-offset: .12em; }
-.wedge:enabled:active { background: #0a454f; }
+.wedge:enabled:active { background: #1b2c38; }
 .wedge[aria-disabled=true] { cursor: wait; }
 .vrc-wheel .wedge {
   background: #15171c;
@@ -408,7 +404,7 @@
   overflow-y: auto;
 }
 .panel > :not(.toggle-rows) { flex: none; }
-.access { display: flex; flex-direction: column; gap: 4px; padding-bottom: var(--gap); border-bottom: 2px solid var(--rule); }
+.access { display: flex; flex-direction: column; gap: 4px; padding-bottom: var(--gap); border-bottom: 1px solid var(--rule); }
 .access h2 { color: var(--accent); margin-bottom: 4px; }
 .access small { margin-top: 2px; }
 #signIn { margin-top: 4px; }

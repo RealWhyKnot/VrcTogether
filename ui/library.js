@@ -64,7 +64,7 @@ const library = (() => {
     byId("wear").disabled = busy || wearing || selected === undefined;
     byId("addPublic").disabled = busy;
     if (byId("publicDialog").open) publicAvatars.ready();
-    text("wearText", busy && pending === "wear" ? "Changing…" : wearing ? "Current Avatar" : "Change Into Avatar");
+    text("wearText", busy && pending === "wear" ? "Changing…" : wearing ? "Current avatar" : "Switch avatar");
   }
 
   function select(slot) {
@@ -117,7 +117,7 @@ const library = (() => {
     byId("noAvatars").querySelector("use").setAttribute("href", avatars.length ? "#glyph-search" : avatarsPending ? "#glyph-book-user" : "#glyph-globe");
     text("emptyLibrary", avatars.length ? "No matching avatars" : avatarsPending ? "Waiting for avatar list" : "No public avatars yet");
     visible("emptyLibraryHint", !avatars.length && avatarsPending);
-    text("emptyLibraryHint", !avatars.length && avatarsPending ? "Your friend needs to sign in to VRC Together once to load owned avatars." : "");
+    text("emptyLibraryHint", !avatars.length && avatarsPending ? "Host needs to sign in once." : "");
     visible("resetAvatarSearch", !!avatars.length);
     paginate("avatar", page, Math.ceil(matches.length / size));
     select(group.includes(selected) ? selected : group[0] ?? current);

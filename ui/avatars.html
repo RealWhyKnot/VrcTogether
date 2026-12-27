@@ -3,6 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
   <title>Avatar controls · VRC Together</title>
   <link rel="icon" href="mark.svg">
   <link rel="stylesheet" href="theme.css">
@@ -85,7 +86,7 @@
     <div class="bar-end">
       <span id="sessionLeft" role="timer" title="Ends when either window closes" hidden></span>
       <button id="joinFriend" hidden><svg aria-hidden="true"><use href="#glyph-users-round"></use></svg>Join a friend</button>
-      <button id="forget" class="quiet" hidden>Forget friend</button>
+      <button id="forget" class="quiet" hidden>Remove link</button>
       <button id="stop" hidden><svg aria-hidden="true"><use href="#glyph-link-2-off"></use></svg><span id="stopLabel">Stop sharing</span></button>
     </div>
   </header>
@@ -93,18 +94,24 @@
     <section id="welcome" aria-label="Connect" class="center">
       <div class="welcome">
         <div id="mine" class="intro">
-          <svg aria-hidden="true"><use href="#glyph-shirt"></use></svg>
-          <h2>Share my avatar</h2>
+          <div class="intro-head">
+            <svg aria-hidden="true"><use href="#glyph-shirt"></use></svg>
+            <h2>Share my avatar</h2>
+          </div>
           <p id="oscHint">Looking for VRChat…</p>
           <button id="host" class="primary" disabled>Choose controls</button>
         </div>
         <form id="joinForm" class="intro">
-          <svg aria-hidden="true"><use href="#glyph-users-round"></use></svg>
-          <h2>Join a friend</h2>
-          <label for="code">Invite code</label>
-          <input id="code" type="password" placeholder="Paste your code" spellcheck="false" required maxlength="128" autocomplete="off">
+          <div class="intro-head">
+            <svg aria-hidden="true"><use href="#glyph-users-round"></use></svg>
+            <h2>Join a friend</h2>
+          </div>
+          <div class="field">
+            <label for="code">Invite code</label>
+            <input id="code" type="password" placeholder="Paste code" spellcheck="false" required maxlength="128" autocomplete="off">
+          </div>
           <label class="row switch persistent">
-            <span>Remember this friend<small>If they also allow it</small></span>
+            <span>Remember</span>
             <input id="autoJoin" type="checkbox" role="switch" aria-label="Remember this friend">
           </label>
           <button id="join" class="primary" disabled>Join</button>
@@ -114,21 +121,25 @@
     <section id="saved" class="center" aria-label="Saved friend" hidden>
       <div class="welcome">
         <div class="intro">
-          <svg aria-hidden="true"><use href="#glyph-link-2"></use></svg>
-          <h2 id="savedTitle"></h2>
+          <div class="intro-head">
+            <svg aria-hidden="true"><use href="#glyph-link-2"></use></svg>
+            <h2 id="savedTitle"></h2>
+          </div>
           <p id="savedHint" role="status"></p>
           <button id="resume" class="primary">Reconnect</button>
         </div>
         <div class="intro">
-          <svg aria-hidden="true"><use href="#glyph-shield-check"></use></svg>
-          <h2 id="accessTitle"></h2>
+          <div class="intro-head">
+            <svg aria-hidden="true"><use href="#glyph-shield-check"></use></svg>
+            <h2 id="accessTitle"></h2>
+          </div>
           <ul id="savedScope" aria-labelledby="accessTitle"></ul>
-          <small id="savedExpiry">Until you forget this friend</small>
+          <small id="savedExpiry" hidden></small>
           <button id="editAccess" hidden>Edit access</button>
         </div>
       </div>
     </section>
-    <dialog id="publicDialog" aria-labelledby="publicTitle" aria-describedby="publicHint">
+    <dialog id="publicDialog" aria-labelledby="publicTitle">
       <div class="row">
         <svg aria-hidden="true"><use href="#glyph-globe"></use></svg>
         <h2 id="publicTitle">Public avatars</h2>
@@ -151,16 +162,15 @@
       <ul id="publicItems" aria-label="Saved public avatars"></ul>
       <p id="noPublicMatches" hidden>No matching avatars</p>
     </dialog>
-    <dialog id="forgetPrompt" class="connection-dialog forget-dialog" aria-labelledby="forgetTitle" aria-describedby="forgetEffect forgetHint">
+    <dialog id="forgetPrompt" class="connection-dialog forget-dialog" aria-labelledby="forgetTitle" aria-describedby="forgetHint">
       <section class="intro">
         <svg aria-hidden="true"><use href="#glyph-link-2-off"></use></svg>
-        <h2 id="forgetTitle">Forget this friend?</h2>
-        <p id="forgetEffect">This deletes the link on this PC.</p>
+        <h2 id="forgetTitle">Remove saved link?</h2>
+        <p id="forgetHint">A new invite code is needed to reconnect.</p>
       </section>
       <div class="intro">
-        <p id="forgetHint">You’ll need a new invite to reconnect.</p>
         <button id="keepFriend" type="button" autofocus>Cancel</button>
-        <button id="confirmForget" type="button" class="danger">Forget friend</button>
+        <button id="confirmForget" type="button" class="danger">Remove link</button>
       </div>
     </dialog>
     <dialog id="pairing" class="connection-dialog" aria-label="Avatar connection">
@@ -168,15 +178,14 @@
         <svg aria-hidden="true"><use href="#glyph-link-2"></use></svg>
         <h2 id="progress" role="status">Opening Avatar controls…</h2>
       </section>
-      <section id="invite" aria-label="Invite a friend" class="intro" hidden>
+      <section id="invite" aria-label="Invite code" class="intro" hidden>
         <svg aria-hidden="true"><use href="#glyph-key-round"></use></svg>
-        <h2>Invite one friend</h2>
-        <p>Send the code privately.</p>
-        <button id="copyCode" class="primary"><svg aria-hidden="true"><use href="#glyph-copy"></use></svg><span id="copyText">Copy invite code</span></button>
+        <h2>Invite code</h2>
+        <button id="copyCode" class="primary"><svg aria-hidden="true"><use href="#glyph-copy"></use></svg><span id="copyText">Copy code</span></button>
       </section>
-      <section id="confirm" aria-label="Confirm connection" class="intro" hidden>
+      <section id="confirm" aria-label="Match code" class="intro" hidden>
         <svg aria-hidden="true"><use href="#glyph-shield-check"></use></svg>
-        <h2>Compare numbers</h2>
+        <h2>Match code</h2>
         <strong id="digits"></strong>
         <p id="checkHint"></p>
       </section>
@@ -184,12 +193,12 @@
         <h2 id="pairTitle"></h2>
         <p id="grant"></p>
         <label id="rememberOption" class="row switch persistent" hidden>
-          <span>Remember this friend<small>Reconnect when VRChat opens</small></span>
+          <span>Remember</span>
           <input id="remember" aria-label="Remember this friend" type="checkbox" role="switch">
         </label>
         <p id="duration"></p>
         <small id="remaining"></small>
-        <button id="approve" class="primary" hidden>Allow control</button>
+        <button id="approve" class="primary" hidden>Allow</button>
         <button id="cancel" class="quiet">Cancel</button>
       </div>
     </dialog>
@@ -216,13 +225,13 @@
       </div>
       <div class="panel">
         <div class="access" id="access">
-          <h2>Friend access</h2>
+          <h2>Access</h2>
           <label class="switch row">
-            <span>All avatar toggles<small>Every toggle on any avatar</small></span>
+            <span>All avatar toggles</span>
             <input id="allowAllToggles" type="checkbox" role="switch" aria-label="Share all toggles on any avatar">
           </label>
           <label class="switch row">
-            <span>Owned avatars<small id="avatarHint">All uploads and purchases</small></span>
+            <span>Owned avatars<small id="avatarHint"></small></span>
             <input id="allowAvatars" type="checkbox" role="switch" aria-label="Share owned avatars" aria-describedby="avatarHint">
           </label>
           <div id="publicAccess" class="switch row" hidden>
@@ -232,7 +241,7 @@
             <input id="sharePublic" type="checkbox" role="switch" aria-label="Share public avatars" title="Share public avatars">
           </div>
           <label id="addPermission" class="switch row" hidden>
-            Let friend add avatars
+            Allow adding public avatars
             <input id="friendAdds" type="checkbox" role="switch" aria-label="Let friend add public avatars">
           </label>
           <button id="signIn" class="text" hidden>Sign in to share avatars</button>
@@ -293,7 +302,7 @@
         <div id="portrait" class="photo"><svg aria-hidden="true"><use href="#glyph-user-round"></use></svg></div>
         <h2 id="avatarName"></h2>
         <p id="source"></p>
-        <button id="wear" class="primary"><svg aria-hidden="true"><use href="#glyph-check"></use></svg><span id="wearText">Change Into Avatar</span></button>
+        <button id="wear" class="primary"><svg aria-hidden="true"><use href="#glyph-check"></use></svg><span id="wearText">Switch avatar</span></button>
       </div>
     </section>
   </main>

@@ -268,12 +268,11 @@ const expressions = (() => {
     visible("wheel", entries.length);
     visible("blankWheel", !entries.length);
     visible("noMatches", !!filter && !entries.length);
-    text("noToggles", filter ? "No toggles match your search" : owner ? "No writable toggles" : "No toggles shared");
+    text("noToggles", filter ? "No matching toggles" : owner ? "No toggles" : "No toggles shared");
     text("retained", owner && selected.size ?
-      selected.size === 1 ? "1 toggle is still selected." : selected.size + " toggles are still selected." : "");
+      selected.size === 1 ? "1 toggle selected." : selected.size + " toggles selected." : "");
     text("toggleHint", filter || entries.length ? "" : owner ?
-      "Try another avatar with on/off controls that support OSC." :
-      "Your friend can share toggles while you’re connected.");
+      "No OSC toggles on this avatar." : "");
     updateControls();
   }
 
@@ -299,9 +298,9 @@ const expressions = (() => {
     visible("signIn", owner && context.verified && !context.account && (!live || context.saved));
     text("signIn", sharedPublic.share ? "Sign in to use public avatars" :
       sharedAvatars ? "Sign in to refresh avatars" : "Sign in to share avatars");
-    text("avatarHint", !context.verified ? "Sign in inside VRChat first" :
-      sharedAvatars && !context.account ? "Saved uploads and purchases" :
-      live && !context.saved && !context.account ? "Sign in before creating an invite" : "All uploads and purchases");
+    text("avatarHint", !context.verified ? "Sign in inside VRChat" :
+      sharedAvatars && !context.account ? "Saved list" :
+      live && !context.saved && !context.account ? "Sign in first" : "");
 
     const useActionMenu = !owner && data.expressionMenu && data.expressionMenu.items?.length > 0;
     byId("expressions").dataset.vrcMenu = String(useActionMenu);

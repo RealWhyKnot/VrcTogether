@@ -223,11 +223,15 @@ main:has(> .line:not([hidden])) .roster { --member-height: var(--control); }
 .feedback { padding: 4px var(--space) 0; line-height: 1.3; }
 main > .error { margin: 8px var(--space); }
 main > .line { margin: 0 var(--space) 4px; }
-.preferences { max-width: 29rem; margin: 0 auto; }
-.preferences header { padding-block-end: 8px; }
-.section { padding: 8px; }
-.section:last-child { padding-bottom: 0; }
-.section + .section { border-top: 1px solid var(--rule); }
+.preferences { max-width: 29rem; margin: 0 auto; display: flex; flex-direction: column; gap: 6px; }
+.preferences header { padding: 0 12px 4px; }
+.section {
+  padding: 6px 12px;
+  background: var(--surface);
+  border-radius: var(--panel-radius);
+  border: 1px solid var(--rule);
+}
+.section.quit-row { background: transparent; border-color: transparent; padding-block: 2px 0; }
 .section .detail { flex: 1; }
 .section p { margin-top: 4px; text-wrap: balance; }
 .section .line ~ .line { margin-block-start: 8px; }
@@ -243,8 +247,9 @@ dialog {
   border: 1px solid var(--rule);
   box-shadow: var(--shadow);
 }
+dialog:modal { overscroll-behavior: contain; }
 body:has(dialog[open]) main { display: none; }
-dialog::backdrop { background: var(--canvas); }
+dialog::backdrop { background: var(--canvas); overflow: hidden; overscroll-behavior: contain; }
 dialog h2 { font-size: var(--dialog-title); line-height: 1.3; }
 dialog p { margin-top: var(--space); }
 dialog .error { margin-top: var(--space); }
@@ -345,7 +350,8 @@ dialog .error { margin-top: var(--space); }
   .member-invite:enabled:hover, .member-edit:enabled:hover { color: var(--accent); background: var(--highlight); }
 }
 @media (max-height: 32rem) {
-  .section { padding-block: 4px; }
+  .preferences { gap: 4px; }
+  .section { padding-block: 3px; }
   .section .switch { min-height: var(--control); }
   .section p { margin: 0; }
   .section .line ~ .line { margin-block-start: 4px; }
