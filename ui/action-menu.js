@@ -508,6 +508,8 @@ const actionMenu = (() => {
   function open(nextMenu) {
     clearFloats();
     const prevNames = path.map(n => n.name);
+    const prevPage = page;
+    const prevPuppet = puppet?.item;
     const sameAvatar = !!menu && (
       (menu.name && menu.name === nextMenu.name) ||
       (!menu.name && !nextMenu.name &&
@@ -526,12 +528,16 @@ const actionMenu = (() => {
         cur = hit.items || [];
       }
     }
-    page = 0;
-    puppet = null;
+    const keptPath = sameAvatar && path.length === prevNames.length;
+    page = keptPath ? prevPage : 0;
+    const keptPuppet = keptPath && prevPuppet
+      ? currentItems().find(n => n.name === prevPuppet.name && n.kind === prevPuppet.kind)
+      : null;
+    puppet = keptPuppet ? { item: keptPuppet } : null;
     iconLoading = undefined;
     busy = false;
     draggingSlot = -1;
-    byId("toggleFilter").value = "";
+    if (!sameAvatar) byId("toggleFilter").value = "";
     draw();
   }
 

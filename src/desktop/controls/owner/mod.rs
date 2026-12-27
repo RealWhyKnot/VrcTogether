@@ -3,6 +3,7 @@ mod library;
 mod permissions;
 
 pub(super) use library::Timing;
+pub(super) use permissions::edit;
 
 use super::{
     catalog::{self, Account, Restored},
@@ -47,6 +48,7 @@ enum Pending {
 enum Publish {
     Refresh,
     Grant,
+    Catalog,
     Edited { friend: bool },
 }
 
@@ -60,6 +62,7 @@ struct Sharing {
     public: Roster,
     menu_params: Vec<String>,
     menu_icons: Vec<String>,
+    menu_stamp: menu::FileStamp,
     grant: Grant,
     revision: u32,
     pending: Option<Pending>,
@@ -93,6 +96,7 @@ impl Sharing {
             public: Roster::open(ui, account).await,
             menu_params: Vec::new(),
             menu_icons: Vec::new(),
+            menu_stamp: menu::FileStamp::default(),
             grant: [0; 16],
             revision: 1,
             pending: None,
@@ -289,6 +293,12 @@ impl Sharing {
         };
         self.refresh = Instant::now() + POLL;
         let switched_avatar = next.id != self.snapshot.id;
+        let stamp = menu::file_stamp(
+            &ui.store.menus_dir(),
+            &ui.log_dir,
+            ui.user.as_ref(),
+            &next.id,
+        );
         if !switched_avatar
             && let Some(Pending::Avatar(_, until)) = &self.pending
             && *until > Instant::now()
@@ -297,6 +307,7 @@ impl Sharing {
             return Ok(());
         }
         if switched_avatar
+            || stamp != self.menu_stamp
             || !next.toggles.keys().eq(self.snapshot.toggles.keys())
             || !same_param_schema(&next.params, &self.snapshot.params)
         {
@@ -402,7 +413,7 @@ impl Sharing {
             }
             Self::reply(ui, channel, feedback).await?;
         }
-        Ok(())
+        self.sync_public_disk(ui, channel).await
     }
 
     async fn live(
@@ -505,29 +516,6 @@ pub(super) async fn run(
         Packet::Remember { secret }.send(&mut channel).await?;
     }
     sharing.live(ui, channel, account.as_ref()).await
-}
-
-pub(super) async fn edit(
-    endpoint: Endpoint,
-    account: Option<Account>,
-    link: Arc<Link>,
-    ui: &mut Interface,
-) -> Result<()> {
-    let access = link.access.as_ref().ok_or(INVALID)?;
-    link.check(ui.user.as_ref())?;
-    let mut sharing = Sharing::open(endpoint, ui, account.as_ref(), Timing::DEFAULT).await?;
-    sharing.remembered = true;
-    sharing.all_toggles = access.all_toggles;
-    sharing.owned_enabled = access.allows_owned();
-    sharing.selected = access.selection(&sharing.snapshot);
-    sharing.public.access = access.public;
-    if !access.avatars.is_empty() {
-        let library = Library::from_avatars(access.avatars.clone(), None)
-            .map_err(vrctogether::api::Failure::message)?;
-        sharing.library = Some(Arc::new(library));
-    }
-    sharing.prepare(ui, account.as_ref()).await?;
-    sharing.save(ui, false).await
 }
 
 pub(super) async fn resume(

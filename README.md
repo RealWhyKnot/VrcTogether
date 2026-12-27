@@ -70,7 +70,7 @@ Open the gear icon for startup, Steam launch options, imports, and updates.
 - **Start with Windows** runs VRC Together in the tray (`--watch`). **Show when VRChat starts** controls whether the window opens when the game launches.
 - **Steam launch options** waits until VRChat and any other Steam games close. On the first edit it backs up `localconfig.vdf` to `localconfig.vdf.vrctogether.bak`, swaps in your shared home link while leaving other launch flags alone, and restarts Steam if it was running. Picking a different home later asks for confirmation again.
 - **Import file** reads a `config.json` from the older helper scripts and ignores executable paths or queued Steam changes. Older single-friend `settings.json` files migrate automatically into the party list.
-- **Automatic updates** checks GitHub at startup and every six hours in signed release builds. Updates verify the Ed25519 minisign signature and signed version before staging, then install when you quit while VRChat is closed.
+- **Automatic updates** checks GitHub at startup and every 15 minutes in signed release builds. Updates verify the Ed25519 minisign signature and signed version before staging, then install when you quit while VRChat is closed.
 
 Check the [setup guide](docs/setup.md) for link formats, Steam backup recovery, and troubleshooting. Every local file and network request is listed in [docs/privacy.md](docs/privacy.md).
 

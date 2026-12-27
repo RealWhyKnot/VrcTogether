@@ -6,11 +6,11 @@ use super::super::{
 };
 use super::{
     Account, Action, Channel, Event, INVALID, Interface, Link, Packet, Pending, PublicAccess,
-    Publish, Result, Sharing, catalog, osc,
+    Publish, Result, Sharing, Timing, catalog, osc,
 };
-use std::{collections::HashSet, sync::Arc};
+use std::{collections::HashSet, sync::Arc, time::Duration};
 use vrctogether::{
-    api::{Avatar, MAX_AVATARS},
+    api::{Avatar, Library, MAX_AVATARS},
     links::AvatarId,
 };
 
@@ -135,7 +135,7 @@ impl Sharing {
         self.owned_enabled || self.has_owned_library()
     }
 
-    fn has_owned_library(&self) -> bool {
+    pub(super) fn has_owned_library(&self) -> bool {
         self.library
             .as_ref()
             .is_some_and(|lib| lib.avatars.iter().any(|item| !item.public))
@@ -199,8 +199,45 @@ impl Sharing {
         account: Option<&Account>,
     ) -> Result<()> {
         self.choose(ui, false, self.owned(), self.public.access)?;
+        let mut poll = tokio::time::interval(Duration::from_secs(2));
+        poll.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        poll.tick().await;
         loop {
-            let action = ui.actions.recv().await;
+            let action = tokio::select! {
+                action = ui.actions.recv() => action,
+                _ = poll.tick() => {
+                    if let Ok(next) = self.device.snapshot().await {
+                        let switched = next.id != self.snapshot.id;
+                        let toggles_changed = !next.toggles.keys().eq(self.snapshot.toggles.keys());
+                        if switched || toggles_changed {
+                            if self.all_toggles {
+                                self.selected = next.toggles.keys().cloned().collect();
+                            } else if self.remembered {
+                                if let Ok(Some(link)) = ui.store.link()
+                                    && let Some(access) = link.access.as_ref()
+                                {
+                                    self.selected = access.selection(&next);
+                                } else if switched {
+                                    self.selected.clear();
+                                } else {
+                                    self.selected.retain(|name| next.toggles.contains_key(name));
+                                }
+                            } else if switched {
+                                self.selected.clear();
+                            } else {
+                                self.selected.retain(|name| next.toggles.contains_key(name));
+                            }
+                            self.snapshot = next;
+                            self.revision += 1;
+                            self.choose(ui, false, self.owned(), self.public.access)?;
+                        }
+                    }
+                    if !self.public.busy() && self.public.reload_if_changed(ui).await? {
+                        self.list_event(ui)?;
+                    }
+                    continue;
+                }
+            };
             if let Some(edit @ (Action::AddPublic { .. } | Action::RemovePublic { .. })) = action {
                 self.edit_public(ui, edit, None).await?;
                 continue;
@@ -341,6 +378,12 @@ impl Sharing {
                 .position(|avatar| avatar.id == self.snapshot.id)
                 .and_then(|slot| u16::try_from(slot).ok())
         });
+        self.menu_stamp = menu::file_stamp(
+            &ui.store.menus_dir(),
+            &ui.log_dir,
+            ui.user.as_ref(),
+            &self.snapshot.id,
+        );
         let loaded = menu::load_for_avatar(
             &ui.store.menus_dir(),
             &ui.log_dir,
@@ -406,7 +449,7 @@ impl Sharing {
             self.pending = None;
         }
         self.revision += 1;
-        if matches!(update, Publish::Edited { .. }) {
+        if matches!(update, Publish::Edited { .. } | Publish::Catalog) {
             self.list_event(ui)?;
         } else {
             self.choose(ui, true, self.owned(), self.public.access)?;
@@ -488,4 +531,31 @@ impl Sharing {
         )
         .await
     }
+}
+
+pub(in super::super) async fn edit(
+    endpoint: osc::Endpoint,
+    account: Option<Account>,
+    link: Arc<Link>,
+    ui: &mut Interface,
+) -> Result<()> {
+    let access = link.access.as_ref().ok_or(INVALID)?;
+    link.check(ui.user.as_ref())?;
+    let mut sharing = Sharing::open(endpoint, ui, account.as_ref(), Timing::DEFAULT).await?;
+    sharing.remembered = true;
+    sharing.all_toggles = access.all_toggles;
+    sharing.owned_enabled = access.allows_owned();
+    sharing.selected = access.selection(&sharing.snapshot);
+    sharing.public.access = access.public;
+    if !access.avatars.is_empty() {
+        let library = Library::from_avatars(access.avatars.clone(), None)
+            .map_err(vrctogether::api::Failure::message)?;
+        sharing.library = Some(Arc::new(library));
+    }
+    let had_owned = sharing.has_owned_library();
+    sharing.prepare(ui, account.as_ref()).await?;
+    if had_owned {
+        sharing.refresh_owned_for_edit(account.as_ref()).await?;
+    }
+    sharing.save(ui, false).await
 }

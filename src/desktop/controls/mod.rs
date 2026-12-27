@@ -361,8 +361,10 @@ impl Controller {
             .filter(|(_, account)| Some(&account.id) == user);
         let auth_changed =
             signed_in.map(|(_, user)| &user.id) != inner.account.as_ref().map(|(_, user)| &user.id);
+        let name_changed = signed_in.map(|(_, user)| &user.display_name)
+            != inner.account.as_ref().map(|(_, user)| &user.display_name);
         let device_changed = new_game || endpoint != inner.endpoint || user != inner.user.as_ref();
-        let changed = device_changed || auth_changed;
+        let changed = device_changed || auth_changed || name_changed;
         if inner
             .worker
             .as_ref()

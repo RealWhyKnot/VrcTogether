@@ -234,7 +234,7 @@ impl Controller {
         let min_age = if refresh {
             Duration::from_secs(5)
         } else {
-            Duration::from_secs(60)
+            Duration::from_secs(30)
         };
         if self.directory_loaded
             && self

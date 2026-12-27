@@ -246,6 +246,7 @@ impl Controller {
                 _ = interval.tick() => {
                     if checked.elapsed() >= Duration::from_secs(5) {
                         self.refresh();
+                        self.startup = self.app.autolaunch().is_enabled().unwrap_or(self.startup);
                         checked = Instant::now();
                     }
                     self.tick(&mut initial_quiet);

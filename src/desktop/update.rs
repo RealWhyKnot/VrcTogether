@@ -13,7 +13,7 @@ use vrctogether::{
 const OFFLINE: &str = "Couldn’t check GitHub. Try again later.";
 const BAD_SIGNATURE: &str = "The update signature is invalid. Keep your current version.";
 const UNAVAILABLE: &str = "Updates are available in signed builds.";
-const PERIOD: Duration = Duration::from_secs(6 * 3600);
+const PERIOD: Duration = Duration::from_secs(15 * 60);
 
 fn app_version() -> &'static str {
     option_env!("VRC_TOGETHER_VERSION").unwrap_or(env!("CARGO_PKG_VERSION"))
@@ -142,7 +142,7 @@ impl Updates {
             }
             Ok(None) => Some("You’re up to date.".into()),
             Err(e) => {
-                self.next = Instant::now() + Duration::from_secs(30 * 60);
+                self.next = Instant::now() + Duration::from_secs(10 * 60);
                 Some(e.into())
             }
         };

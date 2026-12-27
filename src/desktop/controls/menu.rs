@@ -6,9 +6,10 @@ use image::{ImageFormat, ImageReader};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{HashMap, HashSet},
-    fs::File,
+    fs::{self, File},
     io::{Cursor, Read},
     path::Path,
+    time::SystemTime,
 };
 use vrctogether::{
     config::is_unsafe_text_char,
@@ -451,6 +452,36 @@ fn try_load_file(
         items,
     };
     menu.valid().then_some(LoadedMenu { menu, icons })
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
+pub(super) struct FileStamp {
+    menu: Option<(SystemTime, u64)>,
+    local: Option<(SystemTime, u64)>,
+}
+
+fn stat_file(path: &Path) -> Option<(SystemTime, u64)> {
+    let meta = fs::metadata(path).ok()?;
+    Some((meta.modified().ok()?, meta.len()))
+}
+
+pub(super) fn file_stamp(
+    menus_dir: &Path,
+    log_dir: &Path,
+    user: Option<&UserId>,
+    avatar: &AvatarId,
+) -> FileStamp {
+    let menu_path = menus_dir.join(format!("{}.json", avatar.as_str()));
+    let local_path = user.map(|uid| {
+        log_dir
+            .join("LocalAvatarData")
+            .join(uid.as_str())
+            .join(avatar.as_str())
+    });
+    FileStamp {
+        menu: stat_file(&menu_path),
+        local: local_path.as_deref().and_then(stat_file),
+    }
 }
 
 pub(super) fn load_for_avatar(

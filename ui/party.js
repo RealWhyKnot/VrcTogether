@@ -1,6 +1,25 @@
 "use strict";
 
 const MAX_PARTY = 24;
+const PICKER_REFRESH_MS = 45_000;
+let pickerRefreshTimer;
+
+function stopPickerRefresh() {
+  clearInterval(pickerRefreshTimer);
+  pickerRefreshTimer = undefined;
+}
+
+function startPickerRefresh() {
+  stopPickerRefresh();
+  pickerRefreshTimer = setInterval(() => {
+    if (!byId("picker").open || !state.account || byId("directorySection").hidden) {
+      if (!byId("picker").open) stopPickerRefresh();
+      return;
+    }
+    if (state.directoryBusy || busy.has("refreshFriends") || state.directoryError) return;
+    act({ kind: "loadFriends", refresh: true }, "refreshFriends", "pickerError");
+  }, PICKER_REFRESH_MS);
+}
 
 function presenceText(next) {
   const here = next.presentNames;
@@ -130,6 +149,7 @@ function openPicker(resume = false) {
   if (state.account) {
     byId("friendSearch").focus();
     act({ kind: "loadFriends", refresh: false }, "refreshFriends", "pickerError");
+    startPickerRefresh();
   } else {
     byId("manualValue").focus();
   }
@@ -216,8 +236,9 @@ function renderPicker(next, previous) {
   }
   selectResult(active || first, false);
   let message;
-  if (next.directoryError) message = { text: next.directoryError, error: true };
-  else if (refreshing || !next.directoryLoaded) message = { text: directory.length ? "Refreshing friends…" : "Loading friends…" };
+  if (refreshing) message = { text: directory.length ? "Refreshing friends…" : "Loading friends…" };
+  else if (next.directoryError) message = { text: next.directoryError, error: true };
+  else if (!next.directoryLoaded) message = { text: "Loading friends…" };
   else if (!first) message = { text: query ? "No matching friends." : "No VRChat friends found." };
   notice("directoryStatus", message);
   visible("directoryList", !!first);
@@ -236,6 +257,7 @@ function chooseResult(row) {
     confirmRemoval(id, () => {
       renderPicker(state);
       showDialog("picker");
+      if (state.account) startPickerRefresh();
       if (state.account && !list.hidden) {
         list.focus({ preventScroll: true });
         list.scrollTop = scroll;
@@ -318,6 +340,7 @@ function setupParty() {
   });
   click("pickerBack", backToDirectory);
   click("pickerDone", () => byId("picker").close());
+  byId("picker").addEventListener("close", stopPickerRefresh);
   byId("picker").addEventListener("cancel", event => {
     if (backToDirectory()) event.preventDefault();
   });

@@ -4,7 +4,13 @@ use super::{
     protocol::{Feedback, Interface, PublicAccess, PublicItem, Result},
     remember::PUBLIC_LIMIT,
 };
-use std::{collections::HashSet, sync::Arc, time::Duration};
+use std::{
+    collections::HashSet,
+    fs,
+    path::Path,
+    sync::Arc,
+    time::{Duration, SystemTime},
+};
 use tokio::time::{Instant, timeout};
 use vrctogether::{
     api::{Avatar, Failure, Library, MAX_AVATARS},
@@ -34,9 +40,15 @@ pub(super) struct Roster {
     pub access: PublicAccess,
     account: Option<Account>,
     items: Vec<Avatar>,
+    disk_stamp: Option<(SystemTime, u64)>,
     locked: bool,
     next_friend: Instant,
     task: Job<(Work, Checked)>,
+}
+
+fn stat_file(path: &Path) -> Option<(SystemTime, u64)> {
+    let meta = fs::metadata(path).ok()?;
+    Some((meta.modified().ok()?, meta.len()))
 }
 
 pub(super) fn failure(error: Failure) -> Feedback {
@@ -62,19 +74,42 @@ pub(super) fn message(error: Feedback) -> &'static str {
 impl Roster {
     pub async fn open(ui: &Interface, account: Option<&Account>) -> Self {
         let account = account.filter(|(_, id)| Some(id) == ui.user.as_ref());
-        let saved = if let Some((_, user)) = account {
-            ui.store.public_list(user).await
+        let (saved, disk_stamp) = if let Some((_, user)) = account {
+            let path = ui.store.public_path(user);
+            (ui.store.public_list(user).await, stat_file(&path))
         } else {
-            Ok(Vec::new())
+            (Ok(Vec::new()), None)
         };
         Self {
             access: PublicAccess::default(),
             locked: saved.is_err(),
             items: saved.unwrap_or_default(),
+            disk_stamp,
             account: account.cloned(),
             next_friend: Instant::now(),
             task: Job::default(),
         }
+    }
+
+    pub async fn reload_if_changed(&mut self, ui: &Interface) -> Result<bool> {
+        let Some((_, user)) = &self.account else {
+            return Ok(false);
+        };
+        let path = ui.store.public_path(user);
+        let next_stamp = stat_file(&path);
+        if next_stamp == self.disk_stamp {
+            return Ok(false);
+        }
+        let Ok(next_items) = ui.store.public_list(user).await else {
+            return Ok(false);
+        };
+        self.disk_stamp = next_stamp;
+        self.locked = false;
+        if next_items == self.items {
+            return Ok(false);
+        }
+        self.items = next_items;
+        Ok(true)
     }
 
     pub fn items(&self) -> Vec<PublicItem> {
@@ -246,6 +281,7 @@ impl Roster {
             }
         }
         self.items = ui.store.save_public(user, items, &ui.permission).await?;
+        self.disk_stamp = stat_file(&ui.store.public_path(user));
         Ok(())
     }
 }

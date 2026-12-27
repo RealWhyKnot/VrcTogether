@@ -19,6 +19,7 @@ use vrctogether::{
 const BROWSER_ERROR: &str = "Can’t open your browser. Scan the QR code with your phone.";
 const SESSION_PURPOSE: &[u8] = b"app.vrctogether.desktop/vrchat-session/1";
 const SESSION_LIMIT: usize = 64 * 1024;
+const VERIFY_REFRESH_INTERVAL: Duration = Duration::from_secs(10 * 60);
 const SAVE_SESSION_ERROR: &str = "Couldn’t save your VRChat session on this PC.";
 type LoginResult = Result<Step, Failure>;
 
@@ -106,7 +107,7 @@ pub struct Auth {
     pub job: Job<LoginResult>,
     pub verify_job: Job<Result<Account, Failure>>,
     verify_pending: bool,
-    verify_retry: Option<Instant>,
+    pub verify_retry: Option<Instant>,
     verify_attempts: u8,
     pub approval: Option<Approval>,
     url: Option<Url>,
@@ -184,6 +185,13 @@ impl Auth {
         self.verify_job.cancel();
         self.verify_pending = false;
         self.verify_retry = None;
+        self.verify_attempts = 0;
+    }
+
+    fn schedule_verify(&mut self, delay: Duration) {
+        self.verify_job.cancel();
+        self.verify_pending = true;
+        self.verify_retry = Some(Instant::now() + delay);
         self.verify_attempts = 0;
     }
 
@@ -389,7 +397,7 @@ impl Auth {
         }
         match result {
             Ok(Ok(fresh)) => {
-                self.reset_verify();
+                self.schedule_verify(VERIFY_REFRESH_INTERVAL);
                 if let Some((_, account)) = &mut self.account {
                     *account = fresh;
                 }
@@ -402,17 +410,17 @@ impl Auth {
             }
             Ok(Err(Failure::RateLimited(secs))) => {
                 self.failure(Failure::RateLimited(secs));
-                if self.verify_attempts >= 3 {
-                    self.verify_pending = false;
-                }
+                self.verify_retry =
+                    Some(Instant::now() + Duration::from_secs(secs).max(VERIFY_REFRESH_INTERVAL));
                 None
             }
             Ok(Err(Failure::Network | Failure::Timeout | Failure::Http(_))) | Err(_) => {
-                match self.verify_attempts {
-                    1 => self.verify_retry = Some(Instant::now() + Duration::from_secs(30)),
-                    2 => self.verify_retry = Some(Instant::now() + Duration::from_secs(120)),
-                    _ => self.verify_pending = false,
-                }
+                let delay = match self.verify_attempts {
+                    1 => Duration::from_secs(30),
+                    2 => Duration::from_secs(120),
+                    _ => VERIFY_REFRESH_INTERVAL,
+                };
+                self.verify_retry = Some(Instant::now() + delay);
                 None
             }
             Ok(Err(
@@ -423,7 +431,7 @@ impl Auth {
                 | Failure::Forbidden
                 | Failure::Invalid,
             )) => {
-                self.verify_pending = false;
+                self.verify_retry = Some(Instant::now() + VERIFY_REFRESH_INTERVAL);
                 None
             }
         }
@@ -463,7 +471,7 @@ impl Auth {
         }
         match result {
             Ok(Ok(Step::Connected(api, user))) => {
-                self.reset_verify();
+                self.schedule_verify(VERIFY_REFRESH_INTERVAL);
                 self.account = Some((api, user));
                 self.persist_session()
             }

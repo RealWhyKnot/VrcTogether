@@ -151,7 +151,7 @@ const library = (() => {
     text("order", alphabetical ? "Name" : "Default");
   }
 
-  function reset() {
+  function reset(keepFilter = false) {
     avatars = [];
     avatarsPending = false;
     current = selected = loading = undefined;
@@ -160,7 +160,7 @@ const library = (() => {
     images.clear();
     byId("grid").replaceChildren();
     byId("portrait").replaceChildren();
-    byId("avatarFilter").value = "";
+    if (!keepFilter) byId("avatarFilter").value = "";
     visible("publicAvatars", false);
     visible("addPublic", false);
     for (const id of ["wearing", "avatarName", "source", "categoryTitle"]) text(id, "");
@@ -169,8 +169,13 @@ const library = (() => {
   }
 
   function open(menu, keep) {
+    const preserving = !keep && avatars.length > 0 && !menu.added &&
+      (menu.avatars.length > 0 || menu.canAdd || !!menu.avatarsPending);
+    const prevCategory = category;
+    const prevAlphabetical = alphabetical;
+    const prevSelected = preserving && selected !== undefined ? avatars[selected] : undefined;
     if (!keep) {
-      reset();
+      reset(preserving);
       avatarsPending = !!menu.avatarsPending;
       if (!menu.avatars.length && !menu.canAdd && !avatarsPending) return;
       avatars = menu.avatars;
@@ -181,7 +186,7 @@ const library = (() => {
     visible("current", current !== undefined);
     text("wearing", avatars[current]?.name);
     if (keep) return draw();
-    alphabetical = false;
+    alphabetical = preserving ? prevAlphabetical : false;
     const counts = { collection: avatars.length, uploads: 0, purchases: 0, publicAvatars: 0 };
     for (const avatar of avatars) counts[categoryOf(avatar)]++;
     visible("publicAvatars", counts.publicAvatars);
@@ -199,6 +204,15 @@ const library = (() => {
     if (menu.added) {
       choose("publicAvatars", avatars.length - 1);
       tiles.get(selected)?.focus({ preventScroll: true });
+    } else if (preserving) {
+      category = counts[prevCategory] ? prevCategory : "collection";
+      const kept = prevSelected
+        ? avatars.findIndex(item =>
+            item.name === prevSelected.name &&
+            item.purchased === prevSelected.purchased &&
+            item.public === prevSelected.public)
+        : -1;
+      filter(kept >= 0 ? kept : current);
     } else choose("collection", current);
   }
 

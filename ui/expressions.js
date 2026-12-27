@@ -128,7 +128,7 @@ const expressions = (() => {
       .toLowerCase().replace(/[_/\\\s]+/g, " ").trim();
   }
 
-  function collect(returnTo = "") {
+  function collect(returnTo = "", keepPage = false) {
     if (!owner && actionMenu.active()) return actionMenu.filter();
     const filter = byId("toggleFilter").value.trim().toLowerCase();
     const query = words(filter);
@@ -156,8 +156,12 @@ const expressions = (() => {
     visible("selectAll", owner && scope.length > 1);
     text("scopeLabel", filter ? "All " + scope.length + " matches" :
       prefix ? "All " + scope.length + " in folder" : "All toggles");
-    const index = returnTo ? entries.findIndex(item => item.folder === returnTo) : 0;
-    page = Math.floor(Math.max(0, index) / perPage);
+    if (keepPage) {
+      page = Math.max(0, Math.min(page, Math.max(0, Math.ceil(entries.length / perPage) - 1)));
+    } else {
+      const index = returnTo ? entries.findIndex(item => item.folder === returnTo) : 0;
+      page = Math.floor(Math.max(0, index) / perPage);
+    }
     draw();
   }
 
@@ -274,6 +278,9 @@ const expressions = (() => {
   }
 
   function open(data, isOwner) {
+    const prevToggles = toggles;
+    const prevOwner = owner;
+    const wasActionMenu = actionMenu.active();
     owner = isOwner;
     live = !!data.live;
     sharedAllToggles = !!data.allToggles && owner;
@@ -284,8 +291,6 @@ const expressions = (() => {
     toggles = data.toggles || [];
     shared = new Set(sharedAllToggles ? toggles.map(([name]) => name) : data.selected);
     selected = new Set(shared);
-    prefix = "";
-    byId("toggleFilter").value = "";
     byId("allowAllToggles").checked = sharedAllToggles;
     byId("allowAvatars").checked = sharedAvatars;
     visible("access", owner);
@@ -302,6 +307,7 @@ const expressions = (() => {
     byId("expressions").dataset.vrcMenu = String(useActionMenu);
     byId("wheel").classList.toggle("vrc-wheel", useActionMenu);
     if (useActionMenu) {
+      prefix = "";
       visible("selectAll", false);
       text("listTitle", "Menu");
       byId("toggleFilter").placeholder = "Search menu";
@@ -310,12 +316,19 @@ const expressions = (() => {
       actionMenu.open(data.expressionMenu);
       return;
     }
+    const sameFlat = !owner && !prevOwner && !wasActionMenu &&
+      prevToggles.length > 0 && prevToggles.length === toggles.length &&
+      prevToggles.every(([name], index) => name === toggles[index][0]);
     actionMenu.reset();
+    if (!sameFlat) {
+      prefix = "";
+      byId("toggleFilter").value = "";
+    }
     text("listTitle", owner ? "Share toggles" : "Toggles");
     byId("toggleFilter").placeholder = "Search toggles";
     byId("toggleFilter").setAttribute("aria-label", "Search toggles");
     byId("toggleFilter").parentElement.hidden = !toggles.length;
-    collect();
+    collect("", sameFlat);
   }
 
   click("up", back);

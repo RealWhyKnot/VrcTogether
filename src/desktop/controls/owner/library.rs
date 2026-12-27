@@ -16,7 +16,7 @@ pub(in super::super) struct Timing {
 
 impl Timing {
     pub const DEFAULT: Self = Self {
-        library_refresh: Duration::from_secs(180),
+        library_refresh: Duration::from_secs(60),
         switch_delay: Duration::from_secs(5),
         retry_cooldown: Duration::from_secs(30),
     };
@@ -141,6 +141,38 @@ impl Sharing {
         Ok(())
     }
 
+    pub(super) async fn sync_public_disk(
+        &mut self,
+        ui: &Interface,
+        channel: &mut Channel,
+    ) -> Result<()> {
+        if !self.public.busy()
+            && self.pending.is_none()
+            && self.public.reload_if_changed(ui).await?
+        {
+            if self.public.enabled() {
+                self.previews.clear();
+                self.public.merge(&mut self.library)?;
+                self.publish(ui, channel, Publish::Catalog).await?;
+            } else {
+                self.list_event(ui)?;
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) async fn refresh_owned_for_edit(&mut self, account: Option<&Account>) -> Result<()> {
+        if self.owned_enabled
+            && account.is_some()
+            && let Ok(fresh) = super::catalog::load(account, &self.snapshot.id).await
+            && !fresh.avatars.is_empty()
+        {
+            self.library = Some(Arc::new(fresh));
+            self.public.merge(&mut self.library)?;
+        }
+        Ok(())
+    }
+
     async fn apply_refreshed_library(
         &mut self,
         ui: &Interface,
@@ -157,7 +189,7 @@ impl Sharing {
         if self.remembered {
             self.save(ui, false).await?;
         }
-        self.publish(ui, channel, Publish::Grant).await
+        self.publish(ui, channel, Publish::Catalog).await
     }
 
     pub(super) async fn library_done(
