@@ -4,8 +4,6 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, HashSet},
-    fs::{self, File},
-    io::{ErrorKind, Read, Write},
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
 };
@@ -14,9 +12,9 @@ use vrctogether::{
     api::{Avatar, Library},
     links::{AvatarId, UserId},
     osc::{Snapshot, valid_toggle},
+    sealed,
 };
-use windows_dpapi::{Scope, decrypt_data, encrypt_data};
-use zeroize::{Zeroize, Zeroizing};
+use zeroize::Zeroize;
 
 const PURPOSE: &[u8] = b"app.vrctogether.desktop/avatar-link/1";
 const LIMIT: usize = 8 * 1024 * 1024;
@@ -151,39 +149,11 @@ fn read(path: &Path) -> Result<Option<Arc<Link>>> {
 }
 
 fn unseal<Record: DeserializeOwned>(path: &Path, purpose: &[u8]) -> Result<Option<Record>> {
-    let file = match File::open(path) {
-        Ok(file) => file,
-        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
-        Err(_) => return Err(UNAVAILABLE.into()),
-    };
-    let mut encrypted = Vec::new();
-    file.take(LIMIT as u64 + 1)
-        .read_to_end(&mut encrypted)
-        .map_err(|_| UNAVAILABLE)?;
-    if encrypted.is_empty() || encrypted.len() > LIMIT {
-        return Err(UNAVAILABLE.into());
-    }
-    let bytes = Zeroizing::new(
-        decrypt_data(&encrypted, Scope::User, Some(purpose)).map_err(|_| UNAVAILABLE)?,
-    );
-    serde_json::from_slice(&bytes)
-        .map(Some)
-        .map_err(|_| UNAVAILABLE.into())
+    sealed::unseal(path, purpose, LIMIT).map_err(|_| UNAVAILABLE.into())
 }
 
 fn seal(path: &Path, purpose: &[u8], value: &impl Serialize) -> Result<NamedTempFile> {
-    let bytes = Zeroizing::new(serde_json::to_vec(value).map_err(|_| SAVE)?);
-    if bytes.len() > LIMIT {
-        return Err(SAVE.into());
-    }
-    let encrypted = encrypt_data(&bytes, Scope::User, Some(purpose)).map_err(|_| SAVE)?;
-    if encrypted.len() > LIMIT {
-        return Err(SAVE.into());
-    }
-    let mut temp = NamedTempFile::new_in(path.parent().ok_or(SAVE)?).map_err(|_| SAVE)?;
-    temp.write_all(&encrypted).map_err(|_| SAVE)?;
-    temp.as_file().sync_all().map_err(|_| SAVE)?;
-    Ok(temp)
+    sealed::seal(path, purpose, LIMIT, value).map_err(|_| SAVE.into())
 }
 
 impl Store {
@@ -269,12 +239,7 @@ impl Store {
 
     pub fn forget(&self) -> Result<()> {
         let mut value = self.value.lock().map_err(|_| REMOVE)?;
-        let marker = self.path.with_extension("revoked");
-        let remove = |path: &Path| {
-            !fs::remove_file(path).is_err_and(|error| error.kind() != ErrorKind::NotFound)
-        };
-        if !remove(&self.path) || !remove(&marker) {
-            let _ = File::create_new(marker);
+        if !sealed::remove_or_revoke(&self.path) {
             *value = Err(REMOVE.into());
             return Err(REMOVE.into());
         }

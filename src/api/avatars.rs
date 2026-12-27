@@ -58,7 +58,11 @@ struct Wearing {
 impl Wearing {
     async fn check(reply: Response, owner: &UserId, current: &AvatarId) -> Result<(), Failure> {
         Api::success(&reply)?;
-        let wearing: Self = Api::json(reply).await?;
+        let value: serde_json::Value = Api::json(reply).await?;
+        if value.get("requiresTwoFactorAuth").is_some() {
+            return Err(Failure::Expired);
+        }
+        let wearing: Self = serde_json::from_value(value).map_err(|_| Failure::Invalid)?;
         if wearing.id != *owner || wearing.current_avatar != *current {
             return Err(Failure::Forbidden);
         }

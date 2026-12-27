@@ -78,7 +78,7 @@ Check the [setup guide](docs/setup.md) for link formats, Steam backup recovery, 
 
 Avatar controls use end-to-end encryption. The relay at `whyknot.dev` sees both IP addresses, when you connect and how much data you send. The app collects no analytics.
 
-Sign-in talks directly to VRChat's API over TLS 1.2+ with redirects turned off, using your username and password with two-factor verification or a QR device code. Selecting **Open browser** on a QR code opens `https://vrchat.com/home/device` in your default browser rather than an embedded login WebView. The main window only loads `tauri.localhost`. Your VRChat auth and two-factor cookies stay inside `reqwest`'s in-memory cookie jar and never touch disk.
+Sign-in talks directly to VRChat's API over TLS 1.2+ with redirects turned off, using your username and password with two-factor verification or a QR device code. Selecting **Open browser** on a QR code opens `https://vrchat.com/home/device` in your default browser rather than an embedded login WebView. The main window only loads `tauri.localhost`. Your VRChat auth and two-factor cookies are encrypted for your Windows account with DPAPI in `session.bin` so you stay signed in across restarts, and cleared when you sign out or the session expires.
 
 Launch links go over `\\.\pipe\VRChatURLLaunchPipe` with anonymous pipe security QoS, and only after checking that the pipe server PID matches the running `VRChat.exe` process. Log parsing requires full VRChat timestamps and strict IDs so untimestamped lines and control characters are ignored. Signed release builds also check the update manifest against this repository, verify the minisign signature and signed version, and check the installer PE header before running it.
 

@@ -19,11 +19,13 @@ use reqwest::{
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::{
     collections::BTreeSet,
+    fmt,
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
 use tokio::time::sleep;
 use url::Url;
+use zeroize::{Zeroize, Zeroizing};
 
 pub const ORIGIN: &str = "https://api.vrchat.cloud/api/1/";
 const RESPONSE_LIMIT: usize = 2 * 1024 * 1024;
@@ -72,6 +74,51 @@ impl Failure {
 pub struct Account {
     pub id: UserId,
     pub display_name: String,
+}
+
+#[derive(Clone, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SessionCookies {
+    pub auth: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub two_factor_auth: Option<String>,
+}
+
+impl fmt::Debug for SessionCookies {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("SessionCookies")
+            .field("auth", &"[redacted]")
+            .field(
+                "two_factor_auth",
+                &self.two_factor_auth.as_ref().map(|_| "[redacted]"),
+            )
+            .finish()
+    }
+}
+
+impl Drop for SessionCookies {
+    fn drop(&mut self) {
+        self.auth.zeroize();
+        if let Some(tfa) = &mut self.two_factor_auth {
+            tfa.zeroize();
+        }
+    }
+}
+
+fn valid_cookie_value(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= 2048
+        && value.bytes().all(|b| b > 0x20 && b < 0x7f && b != b';')
+}
+
+impl SessionCookies {
+    pub fn valid(&self) -> bool {
+        valid_cookie_value(&self.auth)
+            && self
+                .two_factor_auth
+                .as_deref()
+                .is_none_or(valid_cookie_value)
+    }
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -140,17 +187,59 @@ impl Api {
         })
     }
 
+    pub fn with_session(
+        origin: &str,
+        agent: &str,
+        cookies: &SessionCookies,
+    ) -> Result<Self, Failure> {
+        if !cookies.valid() {
+            return Err(Failure::Invalid);
+        }
+        let api = Self::new(origin, agent)?;
+        let secure = if api.origin.scheme() == "https" {
+            "; Secure"
+        } else {
+            ""
+        };
+        let auth_cookie =
+            Zeroizing::new(format!("auth={}; Path=/; HttpOnly{secure}", cookies.auth));
+        api.jar.add_cookie_str(&auth_cookie, &api.origin);
+        if let Some(tfa) = &cookies.two_factor_auth {
+            let tfa_cookie =
+                Zeroizing::new(format!("twoFactorAuth={tfa}; Path=/; HttpOnly{secure}"));
+            api.jar.add_cookie_str(&tfa_cookie, &api.origin);
+        }
+        if !api.has_session() {
+            return Err(Failure::Invalid);
+        }
+        Ok(api)
+    }
+
+    pub fn session_cookies(&self) -> Option<SessionCookies> {
+        let cookies = self.jar.cookies(&self.origin)?;
+        let header = cookies.to_str().ok()?;
+        let mut auth = None;
+        let mut two_factor_auth = None;
+        for part in header.split(';') {
+            let pair = part.trim();
+            if let Some(value) = pair.strip_prefix("auth=") {
+                if valid_cookie_value(value) {
+                    auth = Some(value.to_owned());
+                }
+            } else if let Some(value) = pair.strip_prefix("twoFactorAuth=")
+                && valid_cookie_value(value)
+            {
+                two_factor_auth = Some(value.to_owned());
+            }
+        }
+        auth.map(|auth| SessionCookies {
+            auth,
+            two_factor_auth,
+        })
+    }
+
     pub fn has_session(&self) -> bool {
-        let Some(cookies) = self.jar.cookies(&self.origin) else {
-            return false;
-        };
-        let Ok(header) = cookies.to_str() else {
-            return false;
-        };
-        header
-            .split(';')
-            .find_map(|p| p.trim().strip_prefix("auth="))
-            .is_some_and(|value| !value.is_empty() && value.len() <= 2048)
+        self.session_cookies().is_some()
     }
 
     pub(super) fn endpoint(&self, path: &str) -> String {
@@ -194,7 +283,7 @@ impl Api {
         serde_json::from_slice(&data).map_err(|_| Failure::Invalid)
     }
 
-    pub(super) fn clean_account(mut user: Account) -> Result<Account, Failure> {
+    pub fn clean_account(mut user: Account) -> Result<Account, Failure> {
         let cleaned: String = user
             .display_name
             .trim()
@@ -213,7 +302,11 @@ impl Api {
             .send(self.client.get(self.endpoint("auth/user")))
             .await?;
         Self::success(&res)?;
-        let user: Account = Self::json(res).await?;
+        let value: serde_json::Value = Self::json(res).await?;
+        if value.get("requiresTwoFactorAuth").is_some() {
+            return Err(Failure::Expired);
+        }
+        let user: Account = serde_json::from_value(value).map_err(|_| Failure::Invalid)?;
         Self::clean_account(user)
     }
 

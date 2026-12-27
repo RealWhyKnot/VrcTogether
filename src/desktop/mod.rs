@@ -80,7 +80,9 @@ struct Controller {
 impl Controller {
     fn new(app: AppHandle, dir: PathBuf, log_dir: PathBuf) -> Self {
         let updates = Updates::new(&app);
-        let auth = Auth::new(updates.agent());
+        let auth = Auth::open(updates.agent(), &dir);
+        let mut session = Session::default();
+        session.local_user = auth.account.as_ref().map(|(_, a)| a.id.clone());
         let config_path = dir.join("settings.json");
         let startup = app.autolaunch().is_enabled().unwrap_or(false);
         Self {
@@ -97,7 +99,7 @@ impl Controller {
             log_error: false,
             log_pending: false,
             started: Instant::now(),
-            session: Session::default(),
+            session,
             pending_action: None,
             auth,
             controls: controls::Controls::new(&dir, log_dir, updates.agent()),
@@ -215,6 +217,7 @@ impl Controller {
         quiet: bool,
     ) {
         self.refresh();
+        self.auth.tick_verify();
         let mut initial_quiet = Some(quiet || !watch);
         self.tick(&mut initial_quiet);
         if !watch && !quiet {
@@ -246,16 +249,35 @@ impl Controller {
                         checked = Instant::now();
                     }
                     self.tick(&mut initial_quiet);
+                    self.auth.tick_verify();
                 },
                 req = rx.recv() => match req { Some(req) => self.on_request(req), None => return },
                 r = self.auth.job.finish() => {
                     let prev_id = self.local_account_id().cloned();
-                    self.auth.complete(r);
+                    if let Some(warning) = self.auth.complete(r) {
+                        self.log("WARN", warning);
+                    }
                     let next_id = self.local_account_id().cloned();
                     if prev_id != next_id {
                         self.clear_directory();
                     }
                     if let Some(id) = next_id {
+                        self.session.local_user.get_or_insert(id);
+                    }
+                },
+                r = self.auth.verify_job.finish() => {
+                    let prev_id = self.local_account_id().cloned();
+                    if let Some(warning) = self.auth.complete_verify(r) {
+                        self.log("WARN", warning);
+                    }
+                    let next_id = self.local_account_id().cloned();
+                    if prev_id != next_id {
+                        self.clear_directory();
+                    }
+                    if self.auth.account.is_none() {
+                        self.session.auto_invite = false;
+                        self.cancel_invite();
+                    } else if let Some(id) = next_id {
                         self.session.local_user.get_or_insert(id);
                     }
                 },

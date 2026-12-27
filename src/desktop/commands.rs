@@ -319,14 +319,19 @@ impl Controller {
         self.cancel_travel();
         self.clear_directory();
         self.updates.job.cancel();
-        self.auth.sign_out();
         if self.steam.busy() {
             let result = self.steam.finish().await;
             self.steam_done(result);
         }
-        if self.auth.job.busy() {
-            let result = self.auth.job.finish().await;
-            self.auth.complete(result);
+        if self.auth.signing_out {
+            if self.auth.job.busy() {
+                let result = self.auth.job.finish().await;
+                if let Some(warning) = self.auth.complete(result) {
+                    self.log("WARN", warning);
+                }
+            }
+        } else if let Some(warning) = self.auth.shutdown() {
+            self.log("WARN", warning);
         }
         match exit {
             Exit::Update => {
