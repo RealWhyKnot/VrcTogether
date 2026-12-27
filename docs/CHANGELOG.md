@@ -1,5 +1,14 @@
 # Changes
 
+## 2026.12.27.1
+
+Closing or updating VRC Together no longer signs you out of VRChat, and avatars, menus, friends, and updates now refresh on their own.
+
+- Keep your VRChat sign-in across restarts and updates. Session cookies are encrypted locally with Windows DPAPI, rechecked every 10 minutes, and deleted right away when you sign out or the session expires.
+- Uploaded and purchased avatars refresh every 60 seconds while connected, 5 seconds after switching into a new avatar that isn't on the list yet, and when you save changes in Edit access.
+- Action Menu files, local avatar data, public avatar lists, and the owner setup screen pick up changes automatically without kicking your friend out of their current submenu, search, puppet, or avatar filter.
+- The VRChat friends picker refreshes every 45 seconds while it's open, and signed builds now check GitHub for updates every 15 minutes instead of every six hours.
+
 ## 2026.12.27.0
 
 First signed stable release! Automatic updates will check GitHub in the background, check the signature and version of the installer, and then apply it on quit (or immediately if you wish from the tray menu or settings).
