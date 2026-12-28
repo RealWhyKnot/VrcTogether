@@ -1,5 +1,12 @@
 # Changes
 
+## 2026.12.28.0
+
+- One window for Play, Avatars and Settings
+- Saved homes, room rejoining and party invites on Play
+- Saved avatar looks and searchable controls with Ctrl+F
+- Fixes for quick friend selections and stuck avatar buttons
+
 ## 2026.12.27.2
 
 Mostly UI cleanup in this update and removing the license page from the installer.
