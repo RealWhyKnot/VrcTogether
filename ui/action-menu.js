@@ -406,6 +406,8 @@ const actionMenu = (() => {
     const items = currentItems();
 
     actionPuppets.renderCrumbs(menu.name, path, puppet, jumpTo);
+    const showCap = Boolean(puppet || path.length > 0 || page > 0 || filter);
+    visible("wheelCaption", showCap);
     visible("up", !!puppet || path.length > 0 || page > 0);
     text("folder", puppet ? puppet.item.name : filter ? "Search results" : path.at(-1)?.name || menu.name || "Expressions");
 

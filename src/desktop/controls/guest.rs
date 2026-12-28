@@ -1,7 +1,7 @@
 use super::{
     protocol::{
-        self, Action, CONFIRM_LIMIT, Change, DURATION, Event, Feedback, INVALID, Interface, Menu,
-        Packet, Result,
+        self, CONFIRM_LIMIT, Change, CompanionSignal, DURATION, Event, Feedback, INVALID,
+        Interface, Menu, Packet, Result,
     },
     remember::Link,
     transport::{Channel, Invite, TIMEOUT},
@@ -17,10 +17,12 @@ pub(super) async fn run(
     relay: &str,
     code: Zeroizing<String>,
     remember: bool,
+    label: String,
     ui: &mut Interface,
 ) -> Result<()> {
     let channel = Invite::join(relay, &code, remember).await?;
     drop(code);
+    ui.label = label;
     ui.emit(Event::Confirm {
         number: channel.number.clone(),
         owner: false,
@@ -58,9 +60,15 @@ async fn listen(mut channel: Channel, ui: &mut Interface, mut saved: bool) -> Re
                 let packet: Packet = serde_json::from_slice(&bytes).map_err(|_| INVALID)?;
                 match packet {
                     Packet::Remember { secret } if session.is_none() && channel.can_remember && !saved && secret != [0; 32] => {
-                        ui.store.save(Link { secret, access: None }, &ui.permission).await?;
+                        let stored = ui
+                            .store
+                            .upsert(Link::new(ui.label.clone(), secret, None), &ui.permission)
+                            .await?;
+                        ui.link_id = Some(stored.id.clone());
                         saved = true;
-                        ui.emit(Event::Remembered)?;
+                        ui.emit(Event::Remembered {
+                            id: stored.id.clone(),
+                        })?;
                     }
                     Packet::Access { grant, menu } if menu.valid() && (saved || menu.has_controls()) => {
                         if session.is_none() {
@@ -107,17 +115,47 @@ async fn listen(mut channel: Channel, ui: &mut Interface, mut saved: bool) -> Re
                             })
                         }) =>
                     {
-                        if let Some((menu, _)) = session.as_mut()
-                            && let Some(expr) = menu.expression_menu.as_mut()
-                        {
-                            for (slot, value) in expr.params.iter_mut().zip(&values) {
-                                slot.value = *value;
-                            }
-                        }
                         ui.emit(Event::ParamValues { values })?;
                     }
+                    Packet::Looks { looks, can_restore } if session.is_some() => {
+                        pending = None;
+                        ui.emit(Event::Looks {
+                            looks,
+                            can_restore,
+                            revision,
+                        })?;
+                    }
+                    Packet::HomeShare { link, name } if session.is_some() => {
+                        let allowed = ui
+                            .link_id
+                            .as_deref()
+                            .and_then(|id| ui.store.get(id).ok().flatten())
+                            .is_some_and(|l| l.sync_home);
+                        if allowed {
+                            let _ = ui.companion.try_send(CompanionSignal::HomeSync {
+                                from_label: ui.label.clone(),
+                                link,
+                                name,
+                            });
+                        }
+                    }
+                    Packet::RoomShare { link, .. } if session.is_some() => {
+                        let allowed = ui
+                            .link_id
+                            .as_deref()
+                            .and_then(|id| ui.store.get(id).ok().flatten())
+                            .is_some_and(|l| l.follow_friend);
+                        if allowed {
+                            let _ = ui.companion.try_send(CompanionSignal::RoomFollow {
+                                from_label: ui.label.clone(),
+                                link,
+                            });
+                        }
+                    }
                     Packet::Feedback { result } if session.is_some() => {
-                        pending = pending.filter(|_| matches!(result, Feedback::Changing)).map(|_| Instant::now());
+                        if !matches!(result, Feedback::Changing) {
+                            pending = None;
+                        }
                         ui.emit(Event::Feedback { result })?;
                     }
                     Packet::Image { slot, jpeg } if image == Some(slot) && protocol::valid_preview(&jpeg) => {
@@ -133,39 +171,25 @@ async fn listen(mut channel: Channel, ui: &mut Interface, mut saved: bool) -> Re
             }
             action = ui.actions.recv() => {
                 let action = action.ok_or(INVALID)?;
-                let Some((menu, grant)) = &session else { continue };
-                if matches!(
-                    action,
-                    Action::Preview { revision: rev, .. } | Action::MenuIcon { revision: rev, .. }
-                        if rev != revision
-                ) {
-                    continue;
-                }
-                let adding = matches!(action, Action::AddPublic { revision: rev, .. } if menu.can_add && rev == revision);
-                let Some(request) = protocol::command(action, menu, revision, *grant) else {
-                    ui.error(if adding { "Paste a VRChat avatar link or ID." } else { "The list changed. Choose again." })?;
-                    continue;
+                let Some((menu, grant)) = session.as_ref() else { continue };
+                let request = match protocol::command(action, menu, revision, *grant) {
+                    Ok(Some(request)) => request,
+                    Ok(None) => continue,
+                    Err(message) => {
+                        ui.error(message)?;
+                        continue;
+                    }
                 };
-                match request.change {
-                    Change::Preview => {
-                        if image.is_some() {
-                            continue;
-                        }
-                        image = Some(request.slot);
-                    }
-                    Change::MenuIcon => {
-                        if icon.is_some() {
-                            continue;
-                        }
-                        icon = Some(request.slot);
-                    }
-                    Change::SetParam(ParamValue::Float(_)) => {}
-                    _ => {
-                        if pending.is_some() {
-                            continue;
-                        }
-                        pending = Some(Instant::now());
-                    }
+                match &request.change {
+                    Change::Preview if image.is_some() => continue,
+                    Change::Preview => image = Some(request.slot),
+                    Change::MenuIcon if icon.is_some() => continue,
+                    Change::MenuIcon => icon = Some(request.slot),
+                    Change::SetParam(ParamValue::Float(_))
+                    | Change::PushHome(_, _)
+                    | Change::PushRoom(_, _) => {}
+                    _ if pending.is_some() => continue,
+                    _ => pending = Some(Instant::now()),
                 }
                 request.send(&mut channel).await?;
             }

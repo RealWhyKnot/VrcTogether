@@ -76,7 +76,7 @@ pub(super) async fn restore(
                     let saved = refreshed.access.as_mut().ok_or(INVALID)?;
                     saved.owned = true;
                     saved.avatars = library.avatars.clone();
-                    ui.store.save(refreshed, &ui.permission).await?;
+                    ui.store.upsert(refreshed, &ui.permission).await?;
                 }
                 return Ok(Restored::Fresh(
                     (!library.avatars.is_empty()).then(|| Arc::new(library)),

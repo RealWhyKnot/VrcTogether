@@ -1,40 +1,52 @@
 mod catalog;
+pub(super) mod dispatch;
 mod guest;
+mod looks;
 mod menu;
 mod owner;
 mod previews;
 mod protocol;
 mod public;
 mod remember;
+mod state;
 mod transport;
+mod wire;
+mod worker;
 
-use super::{Controller, account, platform};
-use protocol::{Action, Event, Interface, Revocation};
+pub(super) use dispatch::allowed;
+pub(crate) use protocol::CompanionSignal;
+pub(crate) use state::CachedState;
+
+use super::{Controller, account};
+use protocol::{Action, Event, Revocation};
 use remember::{Link, Store};
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use std::{
+    collections::BTreeMap,
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, Ordering},
     },
 };
-use tauri::{
-    AppHandle, Emitter, EventTarget, Manager, State, WebviewUrl, WebviewWindow,
-    WebviewWindowBuilder,
-};
+use tauri::{AppHandle, Emitter, EventTarget};
 use tokio::{sync::mpsc, task::JoinHandle};
 use vrctogether::{
     api::{Account, Api},
+    config::Home,
     links::UserId,
-    osc::{self, Endpoint},
+    osc::Endpoint,
+    session::Room,
 };
 use zeroize::Zeroizing;
 
 const RELAY: &str = "wss://whyknot.dev/api/vrctogether/ws";
-const WINDOW: &str = "avatars";
-const CLOSED: &str = "Open Avatar controls again.";
+const WINDOW: &str = "main";
+const DRAFT_ID: &str = "draft";
+const MAX_LIVE_LINKS: usize = 4;
+const CLOSED: &str = "Reopen VRC Together to continue.";
 const DISABLED: &str = "Turn on Avatar controls in Settings first.";
+const RECONNECT_BACKOFF: [u64; 4] = [2, 5, 15, 30];
 
 #[derive(Clone)]
 pub(super) struct Controls(Arc<Mutex<Inner>>);
@@ -43,29 +55,38 @@ struct Inner {
     enabled: bool,
     store: Store,
     log_dir: PathBuf,
+    companion: mpsc::Sender<CompanionSignal>,
     user: Option<UserId>,
     agent: Option<String>,
-    opened: bool,
     epoch: u32,
     endpoint: Option<Endpoint>,
     account: Option<(Api, Account)>,
-    game: Option<platform::Game>,
+    game: Option<super::platform::Game>,
     launch: u32,
-    worker: Option<Worker>,
+    active_id: Option<String>,
+    workers: BTreeMap<String, Worker>,
 }
 
 enum Start {
-    Host,
+    Host {
+        label: String,
+    },
     Edit(Arc<Link>),
-    Join(Zeroizing<String>, bool),
+    Join {
+        code: Zeroizing<String>,
+        remember: bool,
+        label: String,
+    },
     Resume(Arc<Link>),
 }
 
 struct Worker {
     sharing: Arc<AtomicBool>,
     owner: bool,
+    editing: bool,
     permission: Revocation,
     commands: mpsc::Sender<Action>,
+    cached: Arc<Mutex<CachedState>>,
     task: JoinHandle<()>,
 }
 
@@ -77,22 +98,8 @@ impl Drop for Worker {
 }
 
 #[derive(Clone, Serialize)]
-pub(crate) struct Context {
-    epoch: u32,
-    running: bool,
-    seconds: u64,
-    launch: u32,
-    available: bool,
-    verified: bool,
-    account: Option<String>,
-    saved: Option<&'static str>,
-    ready: bool,
-    access: Option<AccessSummary>,
-}
-
-#[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
-struct AccessSummary {
+pub(crate) struct AccessSummary {
     toggles: usize,
     all_toggles: bool,
     avatars: usize,
@@ -101,51 +108,138 @@ struct AccessSummary {
 }
 
 #[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct SavedLinkView {
+    pub id: String,
+    pub label: String,
+    pub owner: bool,
+    pub ready: bool,
+    pub paused: bool,
+    pub live: bool,
+    pub connecting: bool,
+    pub editing: bool,
+    pub sync_home: bool,
+    pub follow_friend: bool,
+    pub access: Option<AccessSummary>,
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct Context {
+    pub epoch: u32,
+    pub running: bool,
+    pub seconds: u64,
+    pub launch: u32,
+    pub available: bool,
+    pub verified: bool,
+    pub account: Option<String>,
+    pub active_id: Option<String>,
+    pub links: Vec<SavedLinkView>,
+    pub store_error: Option<String>,
+    pub saved: Option<&'static str>,
+    pub ready: bool,
+    pub access: Option<AccessSummary>,
+    pub cached: Option<CachedState>,
+    pub draft_active: bool,
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
 struct Envelope<'event> {
     epoch: u32,
+    session_id: &'event str,
     #[serde(flatten)]
     event: &'event Event,
 }
 
-#[derive(Deserialize)]
-#[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
-pub(crate) enum Command {
-    Snapshot,
-    Status,
-    SignIn,
-    Host,
-    Join { code: String, remember: bool },
-    Resume,
-    Edit,
-    Forget,
-    Send { action: Action },
-    Stop,
+fn summarize(link: &Link) -> Option<AccessSummary> {
+    link.access.as_ref().map(|access| AccessSummary {
+        toggles: access.toggle_count(),
+        all_toggles: access.all_toggles,
+        avatars: access.avatars.len(),
+        owned: access.allows_owned(),
+        public: access.public,
+    })
 }
 
 impl Inner {
+    fn prune_finished(&mut self) {
+        self.workers.retain(|_, worker| !worker.task.is_finished());
+    }
+
+    fn resolve_active_id(&self, saved_links: &[Arc<Link>]) -> Option<String> {
+        if let Some(id) = &self.active_id
+            && ((id == DRAFT_ID && self.workers.contains_key(DRAFT_ID))
+                || saved_links.iter().any(|l| l.id == *id))
+        {
+            return Some(id.clone());
+        }
+        if self.workers.contains_key(DRAFT_ID) {
+            return Some(DRAFT_ID.into());
+        }
+        saved_links.first().map(|l| l.id.clone())
+    }
+
     fn context(&self) -> Context {
-        let (saved, ready, access) = match self.store.link() {
-            Ok(Some(link)) => match &link.access {
-                Some(access) => (
-                    Some("owner"),
-                    self.endpoint.is_some() && link.check(self.user.as_ref()).is_ok(),
-                    Some(AccessSummary {
-                        toggles: access.toggle_count(),
-                        all_toggles: access.all_toggles,
-                        avatars: access.avatars.len(),
-                        owned: access.allows_owned(),
-                        public: access.public,
-                    }),
-                ),
-                None => (Some("guest"), true, None),
-            },
-            Ok(None) => (None, false, None),
-            Err(_) => (Some("invalid"), false, None),
+        let (links_vec, store_error) = match self.store.links() {
+            Ok(list) => (list, None),
+            Err(err) => (Vec::new(), Some(err)),
         };
+        let active_id = self.resolve_active_id(&links_vec);
+        let views: Vec<SavedLinkView> = links_vec
+            .iter()
+            .map(|link| {
+                let owner = link.is_owner();
+                let ready = if owner {
+                    self.endpoint.is_some() && link.check(self.user.as_ref()).is_ok()
+                } else {
+                    true
+                };
+                let worker = self.workers.get(&link.id).filter(|w| !w.task.is_finished());
+                let live = worker.is_some_and(|w| w.sharing.load(Ordering::Relaxed));
+                let editing = worker.is_some_and(|w| w.editing);
+                let connecting = worker.is_some() && !live && !editing;
+                SavedLinkView {
+                    id: link.id.clone(),
+                    label: link.label.clone(),
+                    owner,
+                    ready,
+                    paused: link.paused,
+                    live,
+                    connecting,
+                    editing,
+                    sync_home: link.sync_home,
+                    follow_friend: link.follow_friend,
+                    access: summarize(link),
+                }
+            })
+            .collect();
+        let focused = active_id
+            .as_deref()
+            .and_then(|id| views.iter().find(|v| v.id == id))
+            .or_else(|| views.first());
+        let (saved, ready, access) = if store_error.is_some() {
+            (Some("invalid"), false, None)
+        } else if let Some(first) = focused {
+            (
+                Some(if first.owner { "owner" } else { "guest" }),
+                first.ready,
+                first.access.clone(),
+            )
+        } else {
+            (None, false, None)
+        };
+        let cached = active_id.as_deref().and_then(|id| {
+            self.workers
+                .get(id)
+                .filter(|w| !w.task.is_finished())
+                .and_then(|w| w.cached.lock().ok().map(|c| c.clone()))
+        });
+        let draft_active = self
+            .workers
+            .get(DRAFT_ID)
+            .is_some_and(|w| !w.task.is_finished());
         Context {
-            saved,
-            ready,
-            access,
             epoch: self.epoch,
             running: self.game.is_some(),
             seconds: protocol::DURATION.as_secs(),
@@ -153,181 +247,66 @@ impl Inner {
             available: self.endpoint.is_some(),
             verified: self.user.is_some(),
             account: self.account.as_ref().map(|(_, a)| a.display_name.clone()),
+            active_id,
+            links: views,
+            store_error,
+            saved,
+            ready,
+            access,
+            cached,
+            draft_active,
         }
     }
 
-    fn stop(&mut self) {
+    fn stop_all(&mut self) {
         self.epoch = self.epoch.wrapping_add(1);
-        self.worker = None;
+        self.workers.clear();
     }
 
-    fn start(&mut self, app: AppHandle, mode: Start) -> Result<(), String> {
-        if self
-            .worker
-            .as_ref()
-            .is_some_and(|worker| !worker.task.is_finished())
-        {
-            return Err("End your current session first.".into());
+    fn stop_id(&mut self, id: &str) {
+        if self.workers.remove(id).is_some() {
+            self.epoch = self.epoch.wrapping_add(1);
         }
-        let endpoint = self.endpoint;
-        let owner = match &mode {
-            Start::Edit(link) | Start::Resume(link) => {
-                link.check(self.user.as_ref())?;
-                if matches!(mode, Start::Edit(_)) && link.access.is_none() {
-                    return Err(CLOSED.into());
-                }
-                link.access.is_some()
-            }
-            _ if self.store.link()?.is_some() => {
-                return Err("Forget the saved friend before pairing again.".into());
-            }
-            Start::Host => true,
-            Start::Join(..) => false,
-        };
-        if owner && endpoint.is_none() {
-            return Err(osc::NO_OSC.into());
-        }
-        self.stop();
-        let account = self
-            .account
-            .as_ref()
-            .filter(|_| owner)
-            .map(|(api, user)| (api.clone(), user.id.clone()));
-        let epoch = self.epoch;
-        let (commands, actions) = mpsc::channel(32);
-        let (events, mut output) = mpsc::channel(64);
-        let permission = Revocation::default();
-        let agent = self.agent.clone();
-        let sharing = Arc::new(AtomicBool::new(matches!(mode, Start::Resume(_))));
-        let active = sharing.clone();
-        let mut ui = Interface {
-            store: self.store.clone(),
-            log_dir: self.log_dir.clone(),
-            user: self.user.clone(),
-            actions,
-            events,
-            permission: permission.clone(),
-        };
-        let task = tokio::spawn(async move {
-            let session = async {
-                match mode {
-                    Start::Join(code, remember) => guest::run(RELAY, code, remember, &mut ui).await,
-                    Start::Host => {
-                        owner::run(RELAY, endpoint.ok_or(osc::NO_OSC)?, account, &mut ui).await
-                    }
-                    Start::Edit(link) => {
-                        owner::edit(endpoint.ok_or(osc::NO_OSC)?, account, link, &mut ui).await
-                    }
-                    Start::Resume(link) if owner => {
-                        owner::resume(
-                            RELAY,
-                            endpoint.ok_or(osc::NO_OSC)?,
-                            account,
-                            agent,
-                            link,
-                            &mut ui,
-                        )
-                        .await
-                    }
-                    Start::Resume(link) => guest::resume(RELAY, link.secret, &mut ui).await,
-                }
-            };
-            tokio::pin!(session);
-            loop {
-                let event = tokio::select! {
-                    result = &mut session => Event::End { message: result.err().unwrap_or_default() },
-                    Some(event) = output.recv() => event,
-                };
-                if matches!(
-                    event,
-                    Event::Invite { .. }
-                        | Event::Confirm { .. }
-                        | Event::Control { .. }
-                        | Event::Choose { live: true, .. }
-                ) {
-                    active.store(true, Ordering::Relaxed);
-                }
-                if app
-                    .emit_to(
-                        EventTarget::webview_window(WINDOW),
-                        "avatar-event",
-                        Envelope {
-                            epoch,
-                            event: &event,
-                        },
-                    )
-                    .is_err()
-                    || matches!(event, Event::End { .. })
-                {
-                    return;
-                }
-            }
-        });
-        self.worker = Some(Worker {
-            sharing,
-            owner,
-            permission,
-            commands,
-            task,
-        });
-        Ok(())
     }
 }
 
 impl Controls {
-    pub(super) fn new(dir: &Path, log_dir: PathBuf, agent: Option<String>) -> Self {
+    pub(super) fn new(
+        dir: &Path,
+        log_dir: PathBuf,
+        agent: Option<String>,
+        companion: mpsc::Sender<CompanionSignal>,
+    ) -> Self {
         Self(Arc::new(Mutex::new(Inner {
             enabled: true,
             store: Store::open(dir),
             log_dir,
+            companion,
             user: None,
             agent,
-            opened: false,
             epoch: 0,
             endpoint: None,
             account: None,
             game: None,
             launch: 0,
-            worker: None,
+            active_id: None,
+            workers: BTreeMap::new(),
         })))
     }
 
     pub(super) fn enable(&self, app: &AppHandle, enabled: bool) {
-        let Ok(mut inner) = self.0.lock() else { return };
+        let Ok(mut inner) = self.0.lock() else {
+            return;
+        };
         if enabled == inner.enabled {
             return;
         }
         inner.enabled = enabled;
-        inner.opened = false;
         if !enabled {
-            inner.stop();
+            inner.stop_all();
             inner.account = None;
             inner.user = None;
             inner.endpoint = None;
-            drop(inner);
-            if let Some(window) = app.get_webview_window(WINDOW) {
-                let _ = window.destroy();
-            }
-        }
-    }
-
-    pub(super) fn active(&self) -> bool {
-        self.0.lock().is_ok_and(|state| {
-            state.worker.as_ref().is_some_and(|worker| {
-                worker.sharing.load(Ordering::Relaxed) && !worker.task.is_finished()
-            })
-        })
-    }
-
-    pub(super) fn stop_closing(&self) {
-        if let Ok(mut inner) = self.0.lock() {
-            inner.stop();
-        }
-    }
-
-    pub(super) fn stop(&self, app: &AppHandle) {
-        if let Ok(mut inner) = self.0.lock() {
-            inner.stop();
             let context = inner.context();
             drop(inner);
             let _ = app.emit_to(
@@ -335,6 +314,98 @@ impl Controls {
                 "avatar-context",
                 context,
             );
+        }
+    }
+
+    pub(super) fn active(&self) -> bool {
+        self.0.lock().is_ok_and(|state| {
+            state
+                .workers
+                .values()
+                .any(|worker| worker.sharing.load(Ordering::Relaxed) && !worker.task.is_finished())
+        })
+    }
+
+    pub(super) fn stop_closing(&self) {
+        if let Ok(mut inner) = self.0.lock() {
+            inner.stop_all();
+        }
+    }
+
+    pub(super) fn pause_all(&self, app: &AppHandle) {
+        if let Ok(mut inner) = self.0.lock() {
+            if let Ok(links) = inner.store.links() {
+                for link in links {
+                    let _ = inner
+                        .store
+                        .update_meta(&link.id, None, None, None, Some(true));
+                }
+            }
+            inner.stop_all();
+            let context = inner.context();
+            drop(inner);
+            let _ = app.emit_to(
+                EventTarget::webview_window(WINDOW),
+                "avatar-context",
+                context,
+            );
+        }
+    }
+
+    pub(super) fn broadcast_home(&self, home: &Home, only_id: Option<&str>) -> usize {
+        let Ok(inner) = self.0.lock() else {
+            return 0;
+        };
+        let Ok(links) = inner.store.links() else {
+            return 0;
+        };
+        let mut sent = 0;
+        for link in links {
+            if !link.sync_home || only_id.is_some_and(|id| id != link.id) {
+                continue;
+            }
+            if let Some(worker) = inner
+                .workers
+                .get(&link.id)
+                .filter(|w| !w.task.is_finished() && w.sharing.load(Ordering::Relaxed))
+                && worker
+                    .commands
+                    .try_send(Action::PushHome {
+                        link: home.link.clone(),
+                        name: home.name.clone(),
+                    })
+                    .is_ok()
+            {
+                sent += 1;
+            }
+        }
+        sent
+    }
+
+    pub(super) fn broadcast_room(&self, room: &Room) {
+        if room.solo_home {
+            return;
+        }
+        let Ok(inner) = self.0.lock() else {
+            return;
+        };
+        let Ok(links) = inner.store.links() else {
+            return;
+        };
+        for link in links {
+            if !link.follow_friend {
+                continue;
+            }
+            if let Some(worker) = inner
+                .workers
+                .get(&link.id)
+                .filter(|w| !w.task.is_finished() && w.sharing.load(Ordering::Relaxed))
+            {
+                let _ = worker.commands.try_send(Action::PushRoom {
+                    link: room.link.clone(),
+                    name: room.name.clone(),
+                });
+            }
         }
     }
 }
@@ -345,9 +416,11 @@ impl Controller {
             self.controls.enable(&self.app, false);
             return;
         }
+        self.controls.enable(&self.app, true);
         let Ok(mut inner) = self.controls.0.lock() else {
             return;
         };
+        inner.prune_finished();
         let new_game = self.game != inner.game;
         let endpoint = self
             .game
@@ -364,156 +437,64 @@ impl Controller {
         let name_changed = signed_in.map(|(_, user)| &user.display_name)
             != inner.account.as_ref().map(|(_, user)| &user.display_name);
         let device_changed = new_game || endpoint != inner.endpoint || user != inner.user.as_ref();
-        let changed = device_changed || auth_changed || name_changed;
-        if inner
-            .worker
-            .as_ref()
-            .is_some_and(|w| w.owner && (device_changed || auth_changed))
-        {
-            inner.stop();
+        let mut changed = device_changed || auth_changed || name_changed;
+
+        if device_changed || auth_changed {
+            let to_stop: Vec<String> = inner
+                .workers
+                .iter()
+                .filter(|(_, w)| w.owner)
+                .map(|(k, _)| k.clone())
+                .collect();
+            for key in to_stop {
+                inner.stop_id(&key);
+                changed = true;
+            }
         }
         if new_game && self.game.is_some() {
             inner.launch = inner.launch.wrapping_add(1);
-            inner.opened = false;
-        }
-        if !changed && inner.opened {
-            return;
         }
         inner.user = user.cloned();
         inner.account = signed_in.cloned();
         inner.game = self.game;
         inner.endpoint = endpoint;
-        let context = inner.context();
-        let open = !inner.opened && context.ready;
-        inner.opened |= open || context.saved.is_none();
-        drop(inner);
-        if open && self.app.get_webview_window(WINDOW).is_none() {
-            open_window(&self.app, false);
+
+        if let Ok(saved_links) = inner.store.links() {
+            for link in saved_links {
+                if link.paused
+                    || inner.workers.contains_key(&link.id)
+                    || inner.workers.len() >= MAX_LIVE_LINKS
+                {
+                    continue;
+                }
+                let ready = if link.is_owner() {
+                    inner.endpoint.is_some() && link.check(inner.user.as_ref()).is_ok()
+                } else {
+                    true
+                };
+                if ready
+                    && inner
+                        .start(
+                            self.controls.clone(),
+                            self.app.clone(),
+                            link.id.clone(),
+                            Start::Resume(link),
+                        )
+                        .is_ok()
+                {
+                    changed = true;
+                }
+            }
         }
         if !changed {
             return;
         }
+        let context = inner.context();
+        drop(inner);
         let _ = self.app.emit_to(
             EventTarget::webview_window(WINDOW),
             "avatar-context",
             context,
         );
     }
-}
-
-pub(super) fn allowed(label: &str, url: &url::Url) -> bool {
-    account::allowed_main_url(url)
-        && url.query().is_none()
-        && url.fragment().is_none()
-        && match label {
-            "main" => matches!(url.path(), "/" | "/index.html"),
-            WINDOW => url.path() == "/avatars.html",
-            _ => false,
-        }
-}
-
-#[tauri::command]
-pub(crate) async fn open_controls(window: WebviewWindow) -> Result<(), &'static str> {
-    if window.label() != "main" || !window.url().is_ok_and(|url| allowed("main", &url)) {
-        return Err(CLOSED);
-    }
-    show_window(window.app_handle(), true)
-}
-
-pub(super) fn open_window(app: &AppHandle, focus: bool) {
-    let app = app.clone();
-    tauri::async_runtime::spawn(async move {
-        if show_window(&app, focus).is_err() {
-            platform::show(&app, false);
-        }
-    });
-}
-
-fn show_window(app: &AppHandle, focus: bool) -> Result<(), &'static str> {
-    let state = app.state::<Controls>();
-    if !state.0.lock().map_err(|_| CLOSED)?.enabled {
-        return Err(DISABLED);
-    }
-    let controls = match app.get_webview_window(WINDOW) {
-        Some(controls) => controls,
-        None => WebviewWindowBuilder::new(app, WINDOW, WebviewUrl::App("avatars.html".into()))
-            .title("Avatar controls · VRC Together")
-            .inner_size(1120., 740.)
-            .min_inner_size(640., 500.)
-            .resizable(true)
-            .focused(false)
-            .disable_drag_drop_handler()
-            .visible(false)
-            .build()
-            .map_err(|_| CLOSED)?,
-    };
-    if !state.0.lock().map_err(|_| CLOSED)?.enabled {
-        let _ = controls.destroy();
-        return Err(DISABLED);
-    }
-    controls.unminimize().map_err(|_| CLOSED)?;
-    controls.show().map_err(|_| CLOSED)?;
-    if focus {
-        controls.set_focus().map_err(|_| CLOSED)?;
-    }
-    Ok(())
-}
-
-#[tauri::command]
-pub(crate) async fn avatar_controls(
-    window: WebviewWindow,
-    controls: State<'_, Controls>,
-    epoch: u32,
-    command: Command,
-) -> Result<Context, String> {
-    if window.label() != WINDOW || !window.url().is_ok_and(|url| allowed(WINDOW, &url)) {
-        return Err(CLOSED.into());
-    }
-    let app = window.app_handle();
-    let mut inner = controls.0.lock().map_err(|_| CLOSED)?;
-    if !inner.enabled {
-        return Err(DISABLED.into());
-    }
-    if epoch != inner.epoch && !matches!(command, Command::Snapshot | Command::Stop) {
-        return Err("The session changed. Try again.".into());
-    }
-    match command {
-        Command::Snapshot | Command::Stop => inner.stop(),
-        Command::Status => {}
-        Command::Host => inner.start(app.clone(), Start::Host)?,
-        Command::Join { code, remember } => {
-            inner.start(app.clone(), Start::Join(Zeroizing::new(code), remember))?
-        }
-        Command::Resume | Command::Edit => {
-            let link = inner.store.link()?.ok_or(CLOSED)?;
-            let mode = if matches!(command, Command::Edit) {
-                Start::Edit(link)
-            } else {
-                Start::Resume(link)
-            };
-            inner.start(app.clone(), mode)?;
-        }
-        Command::Forget => {
-            inner.stop();
-            inner.store.forget()?;
-        }
-        Command::SignIn => {
-            let context = inner.context();
-            drop(inner);
-            platform::show(app, true);
-            app.emit_to(EventTarget::webview_window("main"), "avatar-sign-in", ())
-                .map_err(|_| CLOSED)?;
-            return Ok(context);
-        }
-        Command::Send { action } => {
-            inner
-                .worker
-                .as_ref()
-                .ok_or(CLOSED)?
-                .commands
-                .try_send(action)
-                .map_err(|_| "Wait for the current change.")?;
-        }
-    }
-    Ok(inner.context())
 }

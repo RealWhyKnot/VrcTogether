@@ -4,7 +4,7 @@ use super::{
     view::View,
 };
 use tauri::{
-    AppHandle, Manager, Wry,
+    AppHandle, Emitter, Manager, Wry,
     image::Image,
     menu::{CheckMenuItem, MenuBuilder, MenuItem},
     tray::{MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent},
@@ -109,11 +109,16 @@ impl Tray {
                         return;
                     }
                     "avatars" => {
-                        super::controls::open_window(app, true);
+                        platform::show(app, true);
+                        let _ = app.emit_to(
+                            tauri::EventTarget::webview_window("main"),
+                            "navigate",
+                            "avatars",
+                        );
                         return;
                     }
                     "stop-controls" => {
-                        app.state::<super::controls::Controls>().stop(app);
+                        app.state::<super::controls::Controls>().pause_all(app);
                         return;
                     }
                     "invite" => Command::Invite { id: None },
@@ -203,7 +208,7 @@ impl Tray {
         self.incoming.set_enabled(!cfg.friends.is_empty())?;
         self.incoming.set_checked(cfg.open_invites)?;
         self.open
-            .set_enabled(cfg.home.is_some() && v.running && !v.at_home && !v.opening)?;
+            .set_enabled(cfg.home.is_some() && !v.at_home && !v.opening)?;
         self.redirect.set_enabled(cfg.home.is_some())?;
         self.redirect.set_checked(cfg.redirect_home)?;
         self.show_on_launch.set_enabled(true)?;

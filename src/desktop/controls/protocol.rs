@@ -1,3 +1,5 @@
+pub(super) use super::wire::{Change, Request, command};
+
 use super::{
     menu::{self, ExpressionMenu},
     remember::Store,
@@ -17,11 +19,10 @@ use tokio::{
     sync::mpsc,
     time::{Instant, MissedTickBehavior, interval_at},
 };
-use uuid::Uuid;
 use vrctogether::{
     api::MAX_AVATARS,
     config::is_unsafe_text_char,
-    links::{AvatarId, UserId},
+    links::{AvatarId, Launch, UserId},
     osc::{ParamValue, valid_toggle},
 };
 
@@ -38,7 +39,7 @@ pub(crate) struct PublicAccess {
     pub add: bool,
 }
 
-#[derive(Serialize)]
+#[derive(Clone, Serialize)]
 pub(super) struct PublicItem {
     pub id: AvatarId,
     pub name: String,
@@ -122,6 +123,29 @@ pub(crate) enum Action {
     MenuIcon {
         slot: u16,
         revision: u32,
+    },
+    SaveLook {
+        name: String,
+        revision: u32,
+    },
+    ApplyLook {
+        slot: u16,
+        revision: u32,
+    },
+    DeleteLook {
+        slot: u16,
+        revision: u32,
+    },
+    RestoreLook {
+        revision: u32,
+    },
+    PushHome {
+        link: Launch,
+        name: String,
+    },
+    PushRoom {
+        link: Launch,
+        name: String,
     },
 }
 
@@ -253,6 +277,19 @@ pub(super) enum Packet {
         slot: u16,
         data: String,
     },
+    Looks {
+        looks: Vec<String>,
+        #[serde(rename = "canRestore")]
+        can_restore: bool,
+    },
+    HomeShare {
+        link: Launch,
+        name: String,
+    },
+    RoomShare {
+        link: Launch,
+        name: String,
+    },
 }
 
 impl Packet {
@@ -293,7 +330,9 @@ pub(super) enum Event {
         owner: bool,
         remember: bool,
     },
-    Remembered,
+    Remembered {
+        id: String,
+    },
     Control {
         menu: Menu,
         revision: u32,
@@ -328,6 +367,12 @@ pub(super) enum Event {
         data: String,
         revision: u32,
     },
+    Looks {
+        looks: Vec<String>,
+        #[serde(rename = "canRestore")]
+        can_restore: bool,
+        revision: u32,
+    },
     Error {
         message: String,
     },
@@ -336,9 +381,25 @@ pub(super) enum Event {
     },
 }
 
+#[derive(Clone, Debug)]
+pub(crate) enum CompanionSignal {
+    HomeSync {
+        from_label: String,
+        link: Launch,
+        name: String,
+    },
+    RoomFollow {
+        from_label: String,
+        link: Launch,
+    },
+}
+
 pub(super) struct Interface {
+    pub link_id: Option<String>,
+    pub label: String,
     pub actions: mpsc::Receiver<Action>,
     pub events: mpsc::Sender<Event>,
+    pub companion: mpsc::Sender<CompanionSignal>,
     pub permission: Revocation,
     pub store: Store,
     pub log_dir: PathBuf,
@@ -347,100 +408,13 @@ pub(super) struct Interface {
 
 impl Interface {
     pub fn emit(&self, event: Event) -> Result<()> {
-        self.events
-            .try_send(event)
-            .map_err(|_| "Reopen Avatar controls.".into())
+        let _ = self.events.try_send(event);
+        Ok(())
     }
 
     pub fn error(&self, message: impl Into<String>) -> Result<()> {
         self.emit(Event::Error {
             message: message.into(),
-        })
-    }
-}
-
-pub(super) enum Change {
-    Set(bool),
-    SetParam(ParamValue),
-    Wear,
-    Preview,
-    MenuIcon,
-    AddPublic(AvatarId),
-}
-
-pub(super) struct Request {
-    pub grant: Grant,
-    pub slot: u16,
-    pub change: Change,
-}
-
-impl Request {
-    fn encode(&self) -> [u8; 19] {
-        let mut bytes = [0; 19];
-        bytes[..16].copy_from_slice(&self.grant);
-        bytes[16] = match self.change {
-            Change::Set(enabled) => u8::from(enabled),
-            Change::Wear => 2,
-            Change::Preview => 3,
-            Change::AddPublic(_) => 4,
-            Change::SetParam(ParamValue::Bool(enabled)) => 6 + u8::from(enabled),
-            Change::SetParam(ParamValue::Int(_)) => 8,
-            Change::SetParam(ParamValue::Float(_)) => 9,
-            Change::MenuIcon => 10,
-        };
-        bytes[17..19].copy_from_slice(&self.slot.to_be_bytes());
-        bytes
-    }
-
-    pub async fn read(bytes: &[u8], channel: &mut Channel) -> Result<Self> {
-        let [grant @ .., kind, hi, lo] = bytes else {
-            return Err(INVALID.into());
-        };
-        let grant = grant.try_into().map_err(|_| INVALID)?;
-        let slot = u16::from_be_bytes([*hi, *lo]);
-        let change = match kind {
-            0 | 1 => Change::Set(*kind == 1),
-            2 => Change::Wear,
-            3 => Change::Preview,
-            6 | 7 => Change::SetParam(ParamValue::Bool(*kind == 7)),
-            8 | 9 => {
-                let tail = tokio::time::timeout(Duration::from_secs(2), channel.receive())
-                    .await
-                    .map_err(|_| INVALID)??;
-                let [a, b, c, d, pad @ .., 11, hi2, lo2] = tail.as_slice() else {
-                    return Err(INVALID.into());
-                };
-                if *hi2 != *hi || *lo2 != *lo || pad != [0; 12] {
-                    return Err(INVALID.into());
-                }
-                let raw = [*a, *b, *c, *d];
-                if *kind == 8 {
-                    Change::SetParam(ParamValue::Int(i32::from_be_bytes(raw)))
-                } else {
-                    let v = f32::from_be_bytes(raw);
-                    if !v.is_finite() {
-                        return Err(INVALID.into());
-                    }
-                    Change::SetParam(ParamValue::Float(v))
-                }
-            }
-            10 => Change::MenuIcon,
-            4 if slot == 0 => {
-                let tail = tokio::time::timeout(Duration::from_secs(2), channel.receive())
-                    .await
-                    .map_err(|_| INVALID)??;
-                let [raw @ .., 5, 0, 0] = tail.as_slice() else {
-                    return Err(INVALID.into());
-                };
-                let uuid = Uuid::from_slice(raw).map_err(|_| INVALID)?;
-                Change::AddPublic(AvatarId::parse(&format!("avtr_{uuid}")).ok_or(INVALID)?)
-            }
-            _ => return Err(INVALID.into()),
-        };
-        Ok(Self {
-            grant,
-            slot,
-            change,
         })
     }
 }
@@ -472,98 +446,4 @@ pub(super) fn valid_preview(data: &str) -> bool {
 
 pub(super) fn valid_icon(data: &str) -> bool {
     menu::valid_icon(data)
-}
-
-pub(super) fn command(action: Action, menu: &Menu, revision: u32, grant: Grant) -> Option<Request> {
-    let (slot, change) = match action {
-        Action::AddPublic {
-            value,
-            revision: rev,
-        } if menu.can_add && rev == revision => {
-            (0, Change::AddPublic(AvatarId::from_input(&value)?))
-        }
-        Action::Set {
-            slot,
-            enabled,
-            revision: rev,
-        } if rev == revision && usize::from(slot) < menu.toggles.len() => {
-            (slot, Change::Set(enabled))
-        }
-        Action::SetParam {
-            slot,
-            value,
-            revision: rev,
-        } if rev == revision
-            && value.is_valid()
-            && menu
-                .expression_menu
-                .as_ref()
-                .and_then(|m| m.params.get(usize::from(slot)))
-                .is_some_and(|p| p.value.matches_type(value)) =>
-        {
-            (slot, Change::SetParam(value))
-        }
-        Action::Wear {
-            slot,
-            revision: rev,
-        } if rev == revision
-            && usize::from(slot) < menu.avatars.len()
-            && Some(slot) != menu.current =>
-        {
-            (slot, Change::Wear)
-        }
-        Action::Preview {
-            slot,
-            revision: rev,
-        } if rev == revision
-            && menu
-                .avatars
-                .get(usize::from(slot))
-                .is_some_and(|item| item.preview) =>
-        {
-            (slot, Change::Preview)
-        }
-        Action::MenuIcon {
-            slot,
-            revision: rev,
-        } if rev == revision && menu.expression_menu.is_some() => (slot, Change::MenuIcon),
-        _ => return None,
-    };
-    Some(Request {
-        grant,
-        slot,
-        change,
-    })
-}
-
-impl Request {
-    pub async fn send(&self, channel: &mut Channel) -> Result<()> {
-        channel.send(&self.encode()).await?;
-        match &self.change {
-            Change::AddPublic(id) => {
-                let uuid = Uuid::try_parse(id.as_str().strip_prefix("avtr_").ok_or(INVALID)?)
-                    .map_err(|_| INVALID)?;
-                let mut tail = [0; 19];
-                tail[..16].copy_from_slice(uuid.as_bytes());
-                tail[16] = 5;
-                channel.send(&tail).await?;
-            }
-            Change::SetParam(ParamValue::Int(v)) => {
-                let mut tail = [0; 19];
-                tail[..4].copy_from_slice(&v.to_be_bytes());
-                tail[16] = 11;
-                tail[17..19].copy_from_slice(&self.slot.to_be_bytes());
-                channel.send(&tail).await?;
-            }
-            Change::SetParam(ParamValue::Float(v)) => {
-                let mut tail = [0; 19];
-                tail[..4].copy_from_slice(&v.to_be_bytes());
-                tail[16] = 11;
-                tail[17..19].copy_from_slice(&self.slot.to_be_bytes());
-                channel.send(&tail).await?;
-            }
-            _ => {}
-        }
-        Ok(())
-    }
 }

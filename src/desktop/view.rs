@@ -1,9 +1,14 @@
-use super::{Controller, travel::InviteOutcome, update::UpdateView};
+use super::{
+    Controller,
+    pulse::{QueueNotice, RecentRoom},
+    travel::InviteOutcome,
+    update::UpdateView,
+};
 use serde::Serialize;
 use vrctogether::{
-    api::{Approval, Contact, TwoFactorMethod},
+    api::{Approval, Contact, InstanceInfo, Presence, TwoFactorMethod},
     config::Settings,
-    links::UserId,
+    links::{Launch, UserId},
 };
 
 #[derive(Debug, Serialize, Clone, PartialEq, Eq)]
@@ -17,6 +22,9 @@ pub struct Notice {
 pub enum MemberStatus {
     Idle,
     Here,
+    InWorld,
+    Online,
+    Traveling,
     Queued,
     Sending,
     Invited,
@@ -33,6 +41,10 @@ pub struct MemberView {
     pub active: bool,
     pub status: MemberStatus,
     pub can_invite: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub join_link: Option<Launch>,
+    pub can_ask: bool,
+    pub asked: bool,
 }
 
 #[derive(Debug, Serialize, Clone, Copy, PartialEq, Eq)]
@@ -52,7 +64,11 @@ pub struct View {
     pub running: bool,
     pub controls_active: bool,
     pub world: Option<String>,
-    pub world_link: Option<vrctogether::links::Launch>,
+    pub world_link: Option<Launch>,
+    pub room_info: Option<InstanceInfo>,
+    pub recent_rooms: Vec<RecentRoom>,
+    pub queue_ready: Option<QueueNotice>,
+    pub pulse_connected: bool,
     pub at_home: bool,
     pub auto_invite: bool,
     pub can_auto: bool,
@@ -122,19 +138,41 @@ impl Controller {
                 return MemberStatus::Queued;
             }
         }
-        match self.invite_states.get(id) {
-            Some(InviteOutcome::Invited) => MemberStatus::Invited,
-            Some(InviteOutcome::Here) => MemberStatus::Here,
-            Some(InviteOutcome::Offline) => MemberStatus::Offline,
-            Some(InviteOutcome::Failed) => MemberStatus::Failed,
-            None => MemberStatus::Idle,
+        if let Some(outcome) = self.invite_states.get(id) {
+            return match outcome {
+                InviteOutcome::Invited => MemberStatus::Invited,
+                InviteOutcome::Here => MemberStatus::Here,
+                InviteOutcome::Offline => MemberStatus::Offline,
+                InviteOutcome::Failed => MemberStatus::Failed,
+            };
         }
+        if let Some(live) = self.pulse.live(id) {
+            if self
+                .session
+                .room
+                .as_ref()
+                .zip(live.location.as_ref())
+                .is_some_and(|(room, loc)| room.link.same_room(loc.location()))
+            {
+                return MemberStatus::Here;
+            }
+            if live.traveling {
+                return MemberStatus::Traveling;
+            }
+            return match live.presence {
+                Presence::InWorld => MemberStatus::InWorld,
+                Presence::Web => MemberStatus::Online,
+                Presence::Offline => MemberStatus::Offline,
+            };
+        }
+        MemberStatus::Idle
     }
 
     pub fn view(&self) -> View {
         let s = &self.session;
         let local = self.local_account_id();
         let can_single_base = self.can_invite_single_base();
+        let signed_in = self.auth.account.is_some() && self.auth.ready().is_ok();
         let party: Vec<MemberView> = self
             .cfg
             .friends
@@ -144,6 +182,20 @@ impl Controller {
                 let status = self.member_status(&f.id);
                 let is_self = local == Some(&f.id);
                 let can_invite = can_single_base && f.active && !is_self && !s.is_present(&f.id);
+                let live = (!is_self && !s.is_present(&f.id))
+                    .then(|| self.pulse.live(&f.id))
+                    .flatten();
+                let join_link = live
+                    .and_then(|l| l.location.as_ref())
+                    .filter(|loc| !s.in_room(loc))
+                    .cloned();
+                let asked = self.pulse.recently_asked(&f.id);
+                let can_ask = signed_in
+                    && !is_self
+                    && !s.is_present(&f.id)
+                    && join_link.is_none()
+                    && live.is_some_and(|l| l.presence == Presence::InWorld)
+                    && self.pulse.can_ask(&f.id);
                 MemberView {
                     id: f.id.clone(),
                     name: if f.name.trim().is_empty() {
@@ -154,6 +206,9 @@ impl Controller {
                     active: f.active,
                     status,
                     can_invite,
+                    join_link,
+                    can_ask,
+                    asked,
                 }
             })
             .collect();
@@ -191,6 +246,10 @@ impl Controller {
             controls_active: self.controls.active(),
             world: s.room.as_ref().map(|r| r.name.clone()),
             world_link: s.room.as_ref().map(|r| r.link.clone()),
+            room_info: self.pulse.room_info(s.room.as_ref()),
+            recent_rooms: self.pulse.recent_for_rejoin(s.room.as_ref()),
+            queue_ready: self.pulse.queue_ready.clone(),
+            pulse_connected: self.pulse.connected,
             at_home: self.cfg.home_enabled
                 && self
                     .cfg

@@ -8,17 +8,21 @@ use std::{
     sync::{Arc, Mutex},
 };
 use tempfile::NamedTempFile;
+use uuid::Uuid;
 use vrctogether::{
     api::{Avatar, Library},
+    config::{is_unsafe_text_char, sanitize_text},
     links::{AvatarId, UserId},
     osc::{Snapshot, valid_toggle},
     sealed,
 };
 use zeroize::Zeroize;
 
-const PURPOSE: &[u8] = b"app.vrctogether.desktop/avatar-link/1";
+const LEGACY_PURPOSE: &[u8] = b"app.vrctogether.desktop/avatar-link/1";
+const LINKS_PURPOSE: &[u8] = b"app.vrctogether.desktop/avatar-links/2";
 const LIMIT: usize = 8 * 1024 * 1024;
 pub(super) const PUBLIC_LIMIT: usize = 256;
+pub(super) const MAX_LINKS: usize = 6;
 const PUBLIC_ERROR: &str = "Couldn’t read the public avatar list on this PC.";
 const UNAVAILABLE: &str = "Can’t read this saved connection. Forget it and pair again.";
 const SAVE: &str = "Couldn’t save access on this PC. Check your storage and try again.";
@@ -103,11 +107,45 @@ impl Access {
     }
 }
 
-#[derive(Serialize, Deserialize, Clone)]
+#[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+struct LegacyLink {
+    secret: [u8; 32],
+    access: Option<Access>,
+}
+
+fn default_id() -> String {
+    Uuid::new_v4().to_string()
+}
+
+pub(super) fn clean_label(raw: &str, owner: bool) -> String {
+    let cleaned = sanitize_text(raw, 40);
+    if cleaned.is_empty() {
+        if owner {
+            "Shared avatar".into()
+        } else {
+            "Friend’s avatar".into()
+        }
+    } else {
+        cleaned
+    }
+}
+
+#[derive(Serialize, Deserialize, Clone)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(super) struct Link {
+    #[serde(default = "default_id")]
+    pub id: String,
+    #[serde(default)]
+    pub label: String,
     pub secret: [u8; 32],
     pub access: Option<Access>,
+    #[serde(default)]
+    pub sync_home: bool,
+    #[serde(default)]
+    pub follow_friend: bool,
+    #[serde(default)]
+    pub paused: bool,
 }
 
 impl Drop for Link {
@@ -117,6 +155,23 @@ impl Drop for Link {
 }
 
 impl Link {
+    pub fn new(label: String, secret: [u8; 32], access: Option<Access>) -> Self {
+        let owner = access.is_some();
+        Self {
+            id: default_id(),
+            label: clean_label(&label, owner),
+            secret,
+            access,
+            sync_home: false,
+            follow_friend: false,
+            paused: false,
+        }
+    }
+
+    pub fn is_owner(&self) -> bool {
+        self.access.is_some()
+    }
+
     pub fn check(&self, user: Option<&UserId>) -> Result<()> {
         if self
             .access
@@ -127,25 +182,65 @@ impl Link {
         }
         Ok(())
     }
+
+    fn valid(&self) -> bool {
+        !self.id.is_empty()
+            && self.id.len() <= 64
+            && !self.label.chars().any(is_unsafe_text_char)
+            && self.label.chars().count() <= 40
+            && self.secret != [0; 32]
+            && self.access.as_ref().is_none_or(Access::valid)
+    }
+}
+
+#[derive(Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct StoredLinks {
+    links: Vec<Link>,
 }
 
 #[derive(Clone)]
 pub(super) struct Store {
+    dir: Arc<PathBuf>,
     path: Arc<PathBuf>,
-    value: Arc<Mutex<Result<Option<Arc<Link>>>>>,
+    legacy_path: Arc<PathBuf>,
+    values: Arc<Mutex<Result<Vec<Arc<Link>>>>>,
 }
 
-fn read(path: &Path) -> Result<Option<Arc<Link>>> {
+fn read_all(path: &Path, legacy_path: &Path) -> Result<Vec<Arc<Link>>> {
     if path.with_extension("revoked").try_exists().unwrap_or(true) {
         return Err(REMOVE.into());
     }
-    let Some(link) = unseal::<Link>(path, PURPOSE)? else {
-        return Ok(None);
+    if let Some(stored) = unseal::<StoredLinks>(path, LINKS_PURPOSE)? {
+        if stored.links.len() > MAX_LINKS || !stored.links.iter().all(Link::valid) {
+            return Err(UNAVAILABLE.into());
+        }
+        return Ok(stored.links.into_iter().map(Arc::new).collect());
+    }
+    if legacy_path
+        .with_extension("revoked")
+        .try_exists()
+        .unwrap_or(true)
+    {
+        return Err(REMOVE.into());
+    }
+    let Some(legacy) = unseal::<LegacyLink>(legacy_path, LEGACY_PURPOSE)? else {
+        return Ok(Vec::new());
     };
-    if link.secret == [0; 32] || !link.access.as_ref().is_none_or(Access::valid) {
+    if legacy.secret == [0; 32] || !legacy.access.as_ref().is_none_or(Access::valid) {
         return Err(UNAVAILABLE.into());
     }
-    Ok(Some(Arc::new(link)))
+    let owner = legacy.access.is_some();
+    let migrated = Link {
+        id: "primary".into(),
+        label: clean_label("", owner),
+        secret: legacy.secret,
+        access: legacy.access,
+        sync_home: false,
+        follow_friend: false,
+        paused: false,
+    };
+    Ok(vec![Arc::new(migrated)])
 }
 
 fn unseal<Record: DeserializeOwned>(path: &Path, purpose: &[u8]) -> Result<Option<Record>> {
@@ -158,19 +253,34 @@ fn seal(path: &Path, purpose: &[u8], value: &impl Serialize) -> Result<NamedTemp
 
 impl Store {
     pub fn open(dir: &Path) -> Self {
-        let path = dir.join("avatar-link.bin");
+        let path = dir.join("avatar-links.bin");
+        let legacy_path = dir.join("avatar-link.bin");
         Self {
-            value: Arc::new(Mutex::new(read(&path))),
+            dir: Arc::new(dir.to_path_buf()),
+            values: Arc::new(Mutex::new(read_all(&path, &legacy_path))),
             path: Arc::new(path),
+            legacy_path: Arc::new(legacy_path),
         }
     }
 
+    pub fn base_dir(&self) -> &Path {
+        &self.dir
+    }
+
+    pub fn links(&self) -> Result<Vec<Arc<Link>>> {
+        self.values.lock().map_err(|_| UNAVAILABLE)?.clone()
+    }
+
+    pub fn get(&self, id: &str) -> Result<Option<Arc<Link>>> {
+        Ok(self.links()?.into_iter().find(|link| link.id == id))
+    }
+
     pub fn link(&self) -> Result<Option<Arc<Link>>> {
-        self.value.lock().map_err(|_| UNAVAILABLE)?.clone()
+        Ok(self.links()?.into_iter().next())
     }
 
     pub fn menus_dir(&self) -> PathBuf {
-        self.path.with_file_name("menus")
+        self.dir.join("menus")
     }
 
     pub fn public_path(&self, user: &UserId) -> PathBuf {
@@ -180,21 +290,20 @@ impl Store {
     fn public_file(&self, user: &UserId) -> (PathBuf, String) {
         let purpose = format!("app.vrctogether.desktop/public-avatars/1/{}", user.as_str());
         let key = URL_SAFE_NO_PAD.encode(Sha256::digest(purpose.as_bytes()));
-        (
-            self.path.with_file_name(format!("public-{key}.bin")),
-            purpose,
-        )
+        (self.dir.join(format!("public-{key}.bin")), purpose)
     }
 
     pub async fn public_list(&self, user: &UserId) -> Result<Vec<Avatar>> {
         let (path, purpose) = self.public_file(user);
         tokio::task::spawn_blocking(move || {
-            let items = unseal::<Vec<Avatar>>(&path, purpose.as_bytes())
+            let Some(items) = sealed::unseal::<Vec<Avatar>>(&path, purpose.as_bytes(), LIMIT)
                 .map_err(|_| PUBLIC_ERROR)?
-                .unwrap_or_default();
+            else {
+                return Ok(Vec::new());
+            };
             if items.len() > PUBLIC_LIMIT
                 || !Library::valid(&items)
-                || !items.iter().all(|item| item.public)
+                || !items.iter().all(|a| a.public)
             {
                 return Err(PUBLIC_ERROR.into());
             }
@@ -208,46 +317,157 @@ impl Store {
         &self,
         user: &UserId,
         items: Vec<Avatar>,
-        gate: &Revocation,
+        permission: &Revocation,
     ) -> Result<Vec<Avatar>> {
-        let (path, purpose) = self.public_file(user);
-        let permission = gate.clone();
-        tokio::task::spawn_blocking(move || {
-            let temp = seal(&path, purpose.as_bytes(), &items)?;
-            permission.apply(|| temp.persist(&path).map(|_| ()).map_err(|_| SAVE))?;
-            Ok(items)
-        })
-        .await
-        .map_err(|_| SAVE)?
-    }
-
-    pub async fn save(&self, link: Link, gate: &Revocation) -> Result<()> {
-        let store = self.clone();
-        let permission = gate.clone();
-        let result = tokio::task::spawn_blocking(move || {
-            let temp = seal(&store.path, PURPOSE, &link)?;
-            permission.apply(|| {
-                let mut value = store.value.lock().map_err(|_| SAVE)?;
-                temp.persist(store.path.as_path()).map_err(|_| SAVE)?;
-                *value = Ok(Some(Arc::new(link)));
-                Ok(())
-            })
-        })
-        .await
-        .unwrap_or_else(|_| Err(SAVE.into()));
-        if result.is_err() {
-            gate.apply(|| self.forget().map_err(|_| REMOVE))?;
+        if items.len() > PUBLIC_LIMIT || !Library::valid(&items) || !items.iter().all(|a| a.public)
+        {
+            return Err(PUBLIC_ERROR.into());
         }
-        result
+        let (path, purpose) = self.public_file(user);
+        if items.is_empty() {
+            let rm_path = path.clone();
+            let removed = tokio::task::spawn_blocking(move || sealed::remove_or_revoke(&rm_path))
+                .await
+                .map_err(|_| PUBLIC_ERROR)?;
+            if !removed {
+                return Err(PUBLIC_ERROR.into());
+            }
+            return Ok(items);
+        }
+        let cloned = items.clone();
+        let save_path = path.clone();
+        let temp = tokio::task::spawn_blocking(move || {
+            sealed::seal(&save_path, purpose.as_bytes(), LIMIT, &cloned).map_err(|_| PUBLIC_ERROR)
+        })
+        .await
+        .map_err(|_| PUBLIC_ERROR)??;
+        permission.apply(|| {
+            temp.persist(&path).map_err(|_| PUBLIC_ERROR)?;
+            Ok(())
+        })?;
+        Ok(items)
     }
 
-    pub fn forget(&self) -> Result<()> {
-        let mut value = self.value.lock().map_err(|_| REMOVE)?;
-        if !sealed::remove_or_revoke(&self.path) {
-            *value = Err(REMOVE.into());
+    pub async fn upsert(&self, mut link: Link, permission: &Revocation) -> Result<Arc<Link>> {
+        link.label = clean_label(&link.label, link.is_owner());
+        if !link.valid() {
+            return Err(SAVE.into());
+        }
+        let existing = self.links().unwrap_or_default();
+        let mut next: Vec<Link> = existing.into_iter().map(|l| (*l).clone()).collect();
+        if let Some(slot) = next.iter_mut().find(|l| l.id == link.id) {
+            *slot = link.clone();
+        } else {
+            if next.len() >= MAX_LINKS {
+                return Err("You can remember up to 6 friends.".into());
+            }
+            next.push(link.clone());
+        }
+        let stored = StoredLinks {
+            links: next.clone(),
+        };
+        let path = Arc::clone(&self.path);
+        let temp = tokio::task::spawn_blocking(move || seal(&path, LINKS_PURPOSE, &stored))
+            .await
+            .map_err(|_| SAVE)??;
+        let path = Arc::clone(&self.path);
+        let legacy = Arc::clone(&self.legacy_path);
+        let values = Arc::clone(&self.values);
+        let saved_arc = Arc::new(link);
+        let all_arcs: Vec<Arc<Link>> = next.into_iter().map(Arc::new).collect();
+        permission.apply(|| {
+            let mut slot = values.lock().map_err(|_| SAVE)?;
+            if temp.persist(&*path).is_err() {
+                if path.exists() {
+                    let _ = sealed::remove_or_revoke(&path);
+                    *slot = Err(REMOVE.into());
+                }
+                return Err(SAVE);
+            }
+            let _ = std::fs::remove_file(&*legacy);
+            let _ = std::fs::remove_file(legacy.with_extension("revoked"));
+            *slot = Ok(all_arcs);
+            Ok(())
+        })?;
+        Ok(saved_arc)
+    }
+
+    pub fn update_meta(
+        &self,
+        id: &str,
+        label: Option<&str>,
+        sync_home: Option<bool>,
+        follow_friend: Option<bool>,
+        paused: Option<bool>,
+    ) -> Result<Arc<Link>> {
+        let mut slot = self.values.lock().map_err(|_| SAVE)?;
+        let current = slot.as_ref().map_err(|_| UNAVAILABLE)?;
+        let mut next: Vec<Link> = current.iter().map(|l| (**l).clone()).collect();
+        let item = next.iter_mut().find(|l| l.id == id).ok_or(UNAVAILABLE)?;
+        if let Some(name) = label {
+            item.label = clean_label(name, item.is_owner());
+        }
+        if let Some(val) = sync_home {
+            item.sync_home = val;
+        }
+        if let Some(val) = follow_friend {
+            item.follow_friend = val;
+        }
+        if let Some(val) = paused {
+            item.paused = val;
+        }
+        let updated = Arc::new(item.clone());
+        let stored = StoredLinks {
+            links: next.clone(),
+        };
+        let temp = seal(&self.path, LINKS_PURPOSE, &stored)?;
+        temp.persist(&*self.path).map_err(|_| SAVE)?;
+        let _ = std::fs::remove_file(&*self.legacy_path);
+        *slot = Ok(next.into_iter().map(Arc::new).collect());
+        Ok(updated)
+    }
+
+    pub fn forget_one(&self, id: &str) -> Result<()> {
+        let mut slot = self.values.lock().map_err(|_| REMOVE)?;
+        let current = match slot.as_ref() {
+            Ok(list) => list.clone(),
+            Err(_) => {
+                drop(slot);
+                return self.forget_all();
+            }
+        };
+        let next: Vec<Link> = current
+            .into_iter()
+            .filter(|l| l.id != id)
+            .map(|l| (*l).clone())
+            .collect();
+        if next.is_empty() {
+            drop(slot);
+            return self.forget_all();
+        }
+        let stored = StoredLinks {
+            links: next.clone(),
+        };
+        let temp = seal(&self.path, LINKS_PURPOSE, &stored)?;
+        if temp.persist(&*self.path).is_err() {
+            let _ = sealed::remove_or_revoke(&self.path);
+            *slot = Err(REMOVE.into());
             return Err(REMOVE.into());
         }
-        *value = Ok(None);
+        let _ = std::fs::remove_file(&*self.legacy_path);
+        *slot = Ok(next.into_iter().map(Arc::new).collect());
+        Ok(())
+    }
+
+    pub fn forget_all(&self) -> Result<()> {
+        let mut slot = self.values.lock().map_err(|_| REMOVE)?;
+        let current_ok = sealed::remove_or_revoke(&self.path);
+        let legacy_ok = sealed::remove_or_revoke(&self.legacy_path);
+        if !(current_ok && legacy_ok) {
+            *slot = Err(REMOVE.into());
+            return Err(REMOVE.into());
+        }
+        *slot = Ok(Vec::new());
         Ok(())
     }
 }

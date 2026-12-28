@@ -1,12 +1,14 @@
 mod auth;
 mod avatars;
+pub mod pipeline;
 
 pub use auth::{Approval, Device, LoginOutcome, TwoFactorMethod};
 pub use avatars::{Avatar, Library, MAX_AVATARS};
+pub use pipeline::{Pipeline, PipelineEvent};
 
 use crate::{
     config::{is_unsafe_text_char, sanitize_text},
-    links::UserId,
+    links::{Launch, UserId},
     net::bounded,
     session::Room,
 };
@@ -142,6 +144,21 @@ pub struct Contact {
     pub id: UserId,
     pub name: String,
     pub presence: Presence,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FriendSnapshot {
+    pub contact: Contact,
+    pub location: Option<Launch>,
+    pub traveling: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InstanceInfo {
+    pub users: u32,
+    pub capacity: u32,
+    pub region: String,
 }
 
 #[derive(Clone)]
@@ -342,6 +359,14 @@ impl Api {
         }
     }
 
+    pub fn agent(&self) -> &str {
+        &self.agent
+    }
+
+    pub fn origin(&self) -> &Url {
+        &self.origin
+    }
+
     pub async fn invite(
         &self,
         id: &UserId,
@@ -357,6 +382,10 @@ impl Api {
                 _ => {}
             }
         }
+        self.send_invite(id, room).await
+    }
+
+    pub async fn send_invite(&self, id: &UserId, room: &Room) -> Result<Invite, Failure> {
         let location = room.link.location();
         let world_name = sanitize_text(&room.name, 200);
         let body =
@@ -370,7 +399,50 @@ impl Api {
         Ok(Invite::Sent)
     }
 
+    pub async fn request_invite(&self, id: &UserId) -> Result<(), Failure> {
+        let body = serde_json::json!({});
+        let req = self
+            .client
+            .post(self.endpoint(&format!("requestInvite/{}", id.as_str())))
+            .json(&body);
+        let reply = self.send(req).await?;
+        Self::success(&reply)?;
+        Ok(())
+    }
+
+    pub async fn instance_info(&self, launch: &Launch) -> Result<InstanceInfo, Failure> {
+        #[derive(Deserialize)]
+        struct RawInstance {
+            n_users: Option<u32>,
+            capacity: Option<u32>,
+            region: Option<String>,
+        }
+        let path = format!("instances/{}", launch.location());
+        let reply = self.send(self.client.get(self.endpoint(&path))).await?;
+        Self::success(&reply)?;
+        let raw: RawInstance = Self::json(reply).await?;
+        let region = raw
+            .region
+            .as_deref()
+            .map(|r| sanitize_text(r, 12).to_ascii_uppercase())
+            .unwrap_or_default();
+        Ok(InstanceInfo {
+            users: raw.n_users.unwrap_or(0),
+            capacity: raw.capacity.unwrap_or(0),
+            region,
+        })
+    }
+
     pub async fn friends(&self) -> Result<Vec<Contact>, Failure> {
+        Ok(self
+            .friends_with_presence()
+            .await?
+            .into_iter()
+            .map(|entry| entry.contact)
+            .collect())
+    }
+
+    pub async fn friends_with_presence(&self) -> Result<Vec<FriendSnapshot>, Failure> {
         #[derive(Deserialize)]
         #[serde(rename_all = "camelCase")]
         struct RawFriend {
@@ -378,13 +450,14 @@ impl Api {
             display_name: Option<String>,
             state: Option<String>,
             location: Option<String>,
+            traveling_to_location: Option<String>,
         }
-        let mut contacts = Vec::new();
+        let mut snapshots = Vec::new();
         let mut seen = BTreeSet::new();
         let mut requests = 0usize;
         for (offline, max_pages) in [(false, 3usize), (true, 2usize)] {
             for page in 0..max_pages {
-                if contacts.len() >= MAX_CONTACTS {
+                if snapshots.len() >= MAX_CONTACTS {
                     break;
                 }
                 if requests > 0 {
@@ -401,7 +474,7 @@ impl Api {
                 let batch: Vec<RawFriend> = Self::json(reply).await?;
                 let count = batch.len();
                 for raw in batch {
-                    if contacts.len() >= MAX_CONTACTS {
+                    if snapshots.len() >= MAX_CONTACTS {
                         break;
                     }
                     let Ok(id) = UserId::parse(&raw.id) else {
@@ -416,6 +489,8 @@ impl Api {
                         .map(|s| sanitize_text(s, 80))
                         .filter(|s| !s.is_empty())
                         .unwrap_or_else(|| "VRChat user".into());
+                    let loc = raw.location.as_deref().map(str::trim).unwrap_or("");
+                    let traveling = loc.eq_ignore_ascii_case("traveling");
                     let presence = if offline
                         || raw
                             .state
@@ -423,27 +498,43 @@ impl Api {
                             .is_some_and(|s| s.eq_ignore_ascii_case("offline"))
                     {
                         Presence::Offline
-                    } else if raw.location.as_deref().is_some_and(|loc| {
-                        let loc = loc.trim();
-                        !loc.is_empty() && !loc.eq_ignore_ascii_case("offline")
-                    }) {
+                    } else if !loc.is_empty() && !loc.eq_ignore_ascii_case("offline") {
                         Presence::InWorld
                     } else {
                         Presence::Web
                     };
-                    contacts.push(Contact { id, name, presence });
+                    let location = if presence == Presence::Offline {
+                        None
+                    } else {
+                        Launch::from_location(loc).or_else(|| {
+                            raw.traveling_to_location
+                                .as_deref()
+                                .and_then(|s| Launch::from_location(s.trim()))
+                        })
+                    };
+                    snapshots.push(FriendSnapshot {
+                        contact: Contact { id, name, presence },
+                        location,
+                        traveling,
+                    });
                 }
                 if count < FRIENDS_PAGE_SIZE {
                     break;
                 }
             }
         }
-        contacts.sort_by(|a, b| {
-            a.presence
-                .cmp(&b.presence)
-                .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
-                .then_with(|| a.id.cmp(&b.id))
+        snapshots.sort_by(|a, b| {
+            a.contact
+                .presence
+                .cmp(&b.contact.presence)
+                .then_with(|| {
+                    a.contact
+                        .name
+                        .to_lowercase()
+                        .cmp(&b.contact.name.to_lowercase())
+                })
+                .then_with(|| a.contact.id.cmp(&b.contact.id))
         });
-        Ok(contacts)
+        Ok(snapshots)
     }
 }

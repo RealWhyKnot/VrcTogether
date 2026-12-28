@@ -3,6 +3,7 @@ mod commands;
 mod controls;
 mod job;
 mod platform;
+mod pulse;
 mod steam;
 mod storage;
 mod travel;
@@ -14,6 +15,7 @@ use account::Auth;
 use commands::Request;
 use job::Job;
 use platform::{Game, ProcessMonitor};
+use pulse::Pulse;
 use std::{collections::BTreeMap, path::PathBuf, time::Duration};
 use tauri::{AppHandle, Emitter, EventTarget, Manager, WindowEvent};
 use tauri_plugin_autostart::ManagerExt;
@@ -26,7 +28,7 @@ use tray::Tray;
 use update::Updates;
 use view::Notice;
 use vrctogether::{
-    api::{Contact, Failure, Invite},
+    api::{Contact, Failure, FriendSnapshot, Invite, PipelineEvent},
     config::Settings,
     links::UserId,
     session::{Action, Session},
@@ -60,7 +62,9 @@ struct Controller {
     directory_loaded: bool,
     directory_fetched: Option<Instant>,
     directory_error: Option<String>,
-    directory_job: Job<Result<Vec<Contact>, Failure>>,
+    directory_job: Job<Result<Vec<FriendSnapshot>, Failure>>,
+    pulse: Pulse,
+    companion_rx: mpsc::Receiver<controls::CompanionSignal>,
     updates: Updates,
     feedback: Option<Notice>,
     last_send: Option<Instant>,
@@ -85,6 +89,7 @@ impl Controller {
         session.local_user = auth.account.as_ref().map(|(_, a)| a.id.clone());
         let config_path = dir.join("settings.json");
         let startup = app.autolaunch().is_enabled().unwrap_or(false);
+        let (companion_tx, companion_rx) = mpsc::channel(32);
         Self {
             app,
             config_path,
@@ -102,12 +107,14 @@ impl Controller {
             session,
             pending_action: None,
             auth,
-            controls: controls::Controls::new(&dir, log_dir, updates.agent()),
+            controls: controls::Controls::new(&dir, log_dir, updates.agent(), companion_tx),
             directory: Vec::new(),
             directory_loaded: false,
             directory_fetched: None,
             directory_error: None,
             directory_job: Job::default(),
+            pulse: Pulse::default(),
+            companion_rx,
             updates,
             feedback: None,
             last_send: None,
@@ -131,12 +138,17 @@ impl Controller {
         self.directory_loaded = false;
         self.directory_fetched = None;
         self.directory_error = None;
+        self.pulse.disconnect();
     }
 
-    fn directory_done(&mut self, result: Result<Result<Vec<Contact>, Failure>, &'static str>) {
+    fn directory_done(
+        &mut self,
+        result: Result<Result<Vec<FriendSnapshot>, Failure>, &'static str>,
+    ) {
         match result {
-            Ok(Ok(contacts)) => {
-                self.directory = contacts;
+            Ok(Ok(snapshots)) => {
+                self.pulse.seed_from_snapshots(&snapshots);
+                self.directory = snapshots.into_iter().map(|s| s.contact).collect();
                 self.directory_loaded = true;
                 self.directory_fetched = Some(Instant::now());
                 self.directory_error = None;
@@ -151,6 +163,120 @@ impl Controller {
             }
             Err(msg) => {
                 self.directory_error = Some(msg.into());
+            }
+        }
+    }
+
+    fn on_companion_signal(&mut self, signal: controls::CompanionSignal) {
+        match signal {
+            controls::CompanionSignal::HomeSync {
+                from_label,
+                link,
+                name,
+            } => {
+                if !self.cfg.home_enabled {
+                    return;
+                }
+                let mut next = self.cfg.clone();
+                let first = next.home.is_none();
+                if next.add_home(link.location(), &name, true).is_ok() {
+                    if first {
+                        next.redirect_home = true;
+                    }
+                    if self.save(next).is_ok() {
+                        self.note(&format!("Synced home from {from_label}."), false);
+                    }
+                }
+            }
+            controls::CompanionSignal::RoomFollow { from_label, link } => {
+                if self.game.is_some()
+                    && !self.session.in_room(&link)
+                    && !self.opening.busy()
+                    && self.open(link, travel::Reason::Join).is_ok()
+                {
+                    self.note(&format!("Following {from_label}."), false);
+                }
+            }
+        }
+    }
+
+    fn on_pipeline_event(&mut self, event: PipelineEvent) {
+        match event {
+            PipelineEvent::Connected => {
+                self.pulse.connected = true;
+                if !self.pulse.seeded && !self.directory_job.busy() && self.cfg.party_enabled {
+                    let _ = self.load_directory(false);
+                }
+            }
+            PipelineEvent::Disconnected => {
+                self.pulse.connected = false;
+            }
+            PipelineEvent::AuthError => {
+                self.pulse.connected = false;
+                self.auth.failure(Failure::Expired);
+                if self.auth.account.is_none() {
+                    self.clear_directory();
+                    self.session.auto_invite = false;
+                    self.cancel_invite();
+                }
+            }
+            PipelineEvent::FriendPresence {
+                id,
+                name,
+                presence,
+                location,
+                traveling,
+            } => {
+                self.pulse
+                    .apply_presence(id.clone(), presence, location, traveling);
+                if let Some(contact) = self.directory.iter_mut().find(|c| c.id == id) {
+                    contact.presence = presence;
+                    if let Some(display) = name {
+                        contact.name = display;
+                    }
+                }
+            }
+            PipelineEvent::RequestInvite {
+                id,
+                sender,
+                sender_name,
+            } => {
+                if self.cfg.party_enabled
+                    && self.cfg.auto_accept_requests
+                    && self.cfg.is_active_friend(&sender)
+                    && self.local_account_id() != Some(&sender)
+                    && !self.session.is_present(&sender)
+                    && self
+                        .session
+                        .room
+                        .as_ref()
+                        .is_some_and(|room| !room.solo_home)
+                    && self.pulse.should_auto_accept_request(id, &sender)
+                    && self.invite(false, Some(sender)).is_ok()
+                {
+                    self.note(&format!("Invited {sender_name} on request."), false);
+                }
+            }
+            PipelineEvent::InviteReceived {
+                sender, location, ..
+            } => {
+                if self.cfg.party_enabled
+                    && self.cfg.open_invites
+                    && self.cfg.is_active_friend(&sender)
+                    && self.game.is_some()
+                    && !self.session.in_room(&location)
+                    && !self.opening.busy()
+                {
+                    let _ = self.open(location, travel::Reason::Incoming);
+                }
+            }
+            PipelineEvent::QueueReady {
+                location,
+                world_name,
+            } => {
+                if !self.session.in_room(&location) {
+                    self.pulse.set_queue_ready(location, world_name);
+                }
             }
         }
     }
@@ -180,6 +306,9 @@ impl Controller {
         self.process_error = None;
         let initial = initial_quiet.take();
         if self.game != game {
+            if let Some(prev) = self.session.room.clone() {
+                self.pulse.record_recent(&prev);
+            }
             self.cancel_travel();
             self.game = game;
             self.log_error = false;
@@ -187,6 +316,7 @@ impl Controller {
             self.last_wave_multi = false;
             self.session = Session::default();
             self.session.local_user = self.auth.account.as_ref().map(|(_, a)| a.id.clone());
+            self.pulse.on_room_change(None);
             self.tail = game.map(|g| Tail::new(&self.log_dir, g.since, initial.is_some()));
             if game.is_some() {
                 if self.cfg.show_on_launch && !initial.unwrap_or(false) {
@@ -232,6 +362,13 @@ impl Controller {
                 self.finish_exit(exit).await;
             }
             self.sync_controls();
+            self.pulse
+                .sync_connection(self.cfg.party_enabled, self.auth.account.as_ref());
+            self.pulse.tick_room_info(
+                self.session.room.as_ref(),
+                self.auth.account.as_ref(),
+                self.auth.ready().is_ok(),
+            );
             let view = self.view();
             if last.as_ref() != Some(&view) {
                 if tray.refresh(&view).is_err() {
@@ -282,14 +419,62 @@ impl Controller {
                         self.session.local_user.get_or_insert(id);
                     }
                 },
+                signal = self.companion_rx.recv() => {
+                    if let Some(signal) = signal {
+                        self.on_companion_signal(signal);
+                    }
+                },
+                event = Pulse::next_event(&mut self.pulse.pipeline) => {
+                    if let Some(event) = event {
+                        self.on_pipeline_event(event);
+                    } else {
+                        self.pulse.connected = false;
+                    }
+                },
+                r = self.pulse.room_job.finish() => {
+                    if let Some(err) = self.pulse.finish_room_info(self.session.room.as_ref(), r) {
+                        self.auth.failure(err);
+                        if self.auth.account.is_none() {
+                            self.clear_directory();
+                            self.session.auto_invite = false;
+                            self.cancel_invite();
+                        }
+                    }
+                },
+                r = self.pulse.request_job.finish() => {
+                    match r {
+                        Ok(Ok((id, name))) => {
+                            self.pulse.mark_asked(id);
+                            self.note(&format!("Asked {name} for an invite."), false);
+                        }
+                        Ok(Err(err)) => {
+                            self.auth.failure(err);
+                            if self.auth.account.is_none() {
+                                self.clear_directory();
+                                self.session.auto_invite = false;
+                                self.cancel_invite();
+                            }
+                            self.note(&err.message(), true);
+                        }
+                        Err(msg) => self.note(msg, true),
+                    }
+                },
                 r = self.directory_job.finish() => self.directory_done(r),
                 r = self.updates.job.finish() => self.updates.complete(r),
                 r = self.inviting.finish() => self.sent(r),
                 r = self.steam.finish() => self.steam_done(r),
                 r = self.opening.finish() => {
                     self.reason = None;
+                    let running = self.game.is_some();
                     match r.and_then(|v| v) {
-                        Ok(()) => self.note("Confirm the instance in VRChat.", false),
+                        Ok(()) => self.note(
+                            if running {
+                                "Confirm the instance in VRChat."
+                            } else {
+                                "Starting VRChat…"
+                            },
+                            false,
+                        ),
                         Err(e) => self.note(e, true),
                     }
                 }
@@ -327,19 +512,9 @@ pub fn run() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .invoke_handler(tauri::generate_handler![
             commands::dispatch,
-            controls::open_controls,
-            controls::avatar_controls
+            controls::dispatch::avatar_controls
         ])
         .on_window_event(|window, event| {
-            if window.label() == "avatars"
-                && matches!(
-                    event,
-                    WindowEvent::CloseRequested { .. } | WindowEvent::Destroyed
-                )
-                && let Some(controls) = window.try_state::<controls::Controls>()
-            {
-                controls.stop_closing();
-            }
             if window.label() == "main"
                 && let WindowEvent::CloseRequested { api, .. } = event
             {

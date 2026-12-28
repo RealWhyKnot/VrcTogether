@@ -18,6 +18,7 @@ pub enum Flag {
     AvatarsEnabled,
     AutoInvite,
     OpenInvites,
+    AutoAcceptRequests,
     RedirectHome,
     ShowOnLaunch,
     AutoUpdates,
@@ -53,7 +54,35 @@ pub enum Command {
         link: String,
         name: String,
     },
+    AddHome {
+        link: String,
+        name: String,
+        #[serde(default)]
+        activate: bool,
+    },
+    EditHome {
+        current: Launch,
+        link: String,
+        name: String,
+    },
+    SelectHome {
+        link: Launch,
+    },
+    RemoveSavedHome {
+        link: Launch,
+    },
     RemoveHome,
+    OpenInstance {
+        link: Launch,
+    },
+    RequestInvite {
+        id: UserId,
+    },
+    DismissQueue,
+    SyncHome {
+        #[serde(default, rename = "linkId")]
+        link_id: Option<String>,
+    },
     Import {
         text: String,
     },
@@ -127,11 +156,16 @@ impl Controller {
             | Command::RemoveFriend { .. }
             | Command::LoadFriends { .. }
             | Command::Invite { .. }
+            | Command::RequestInvite { .. }
             | Command::Switch {
-                flag: Flag::AutoInvite | Flag::OpenInvites,
+                flag: Flag::AutoInvite | Flag::OpenInvites | Flag::AutoAcceptRequests,
                 ..
             } if !self.cfg.party_enabled => return Err("Turn on Party in Settings first."),
             Command::Home { .. }
+            | Command::AddHome { .. }
+            | Command::EditHome { .. }
+            | Command::SelectHome { .. }
+            | Command::RemoveSavedHome { .. }
             | Command::RemoveHome
             | Command::OpenHome
             | Command::QueueSteam
@@ -155,15 +189,77 @@ impl Controller {
             Command::RemoveFriend { id } => next.remove_friend(&id)?,
             Command::LoadFriends { refresh } => return self.load_directory(refresh),
             Command::Home { link, name } => {
+                let first = self.cfg.home.is_none();
                 next.set_home(&link, &name)?;
-                if self.cfg.home.is_none() {
+                if first {
                     next.redirect_home = true;
                 }
+                if let Some(home) = &next.home {
+                    self.controls.broadcast_home(home, None);
+                }
+            }
+            Command::AddHome {
+                link,
+                name,
+                activate,
+            } => {
+                let first = self.cfg.home.is_none();
+                next.add_home(&link, &name, activate)?;
+                if first {
+                    next.redirect_home = true;
+                }
+                if activate && let Some(home) = &next.home {
+                    self.controls.broadcast_home(home, None);
+                }
+            }
+            Command::EditHome {
+                current,
+                link,
+                name,
+            } => {
+                next.edit_home(&current, &link, &name)?;
+            }
+            Command::SelectHome { link } => {
+                next.select_home(&link)?;
+                if let Some(home) = &next.home {
+                    self.controls.broadcast_home(home, None);
+                }
+            }
+            Command::RemoveSavedHome { link } => {
+                next.remove_saved_home(&link)?;
             }
             Command::RemoveHome => {
-                next.home = None;
-                next.pending_steam_user = None;
-                next.redirect_home = false;
+                next.remove_home();
+            }
+            Command::OpenInstance { link } => {
+                return self.open(link, super::travel::Reason::Join);
+            }
+            Command::RequestInvite { id } => {
+                return self.request_invite(id);
+            }
+            Command::DismissQueue => {
+                self.pulse.queue_ready = None;
+                return Ok(());
+            }
+            Command::SyncHome { link_id } => {
+                let home = self
+                    .cfg
+                    .home
+                    .as_ref()
+                    .ok_or("Choose a home instance first.")?;
+                let count = self.controls.broadcast_home(home, link_id.as_deref());
+                if count == 0 {
+                    return Err("Turn on Sync home for a connected friend first.");
+                }
+                self.note(
+                    if count == 1 {
+                        "Synced shared home."
+                    } else {
+                        "Synced shared home to connected friends."
+                    },
+                    false,
+                );
+                return Ok(());
             }
             Command::Import { text } => {
                 next = next.import(&text)?;
@@ -224,29 +320,47 @@ impl Controller {
         self.save(next)
     }
 
-    fn load_directory(&mut self, refresh: bool) -> Result<(), &'static str> {
+    pub(super) fn load_directory(&mut self, refresh: bool) -> Result<(), &'static str> {
         let Some((api, _)) = self.auth.account.as_ref() else {
             return Err("Sign in to VRChat first.");
         };
         if self.directory_job.busy() {
             return Ok(());
         }
-        let min_age = if refresh {
-            Duration::from_secs(5)
-        } else {
-            Duration::from_secs(30)
-        };
-        if self.directory_loaded
+        if !refresh
+            && self.directory_loaded
             && self
                 .directory_fetched
-                .is_some_and(|at| at.elapsed() < min_age)
+                .is_some_and(|at| at.elapsed() < Duration::from_secs(30))
         {
             return Ok(());
         }
         self.auth.ready()?;
         self.directory_error = None;
         let api = api.clone();
-        self.directory_job.start(async move { api.friends().await });
+        self.directory_job
+            .start(async move { api.friends_with_presence().await });
+        Ok(())
+    }
+
+    fn request_invite(&mut self, id: UserId) -> Result<(), &'static str> {
+        let Some((api, me)) = self.auth.account.as_ref() else {
+            return Err("Sign in to VRChat first.");
+        };
+        self.auth.ready()?;
+        if me.id == id {
+            return Err("Choose a friend’s profile instead of your own.");
+        }
+        if !self.pulse.can_ask(&id) {
+            return Err("Wait a moment before asking again.");
+        }
+        let name = self.friend_label(&id);
+        let api = api.clone();
+        self.feedback = None;
+        self.pulse.request_job.start(async move {
+            api.request_invite(&id).await?;
+            Ok((id, name))
+        });
         Ok(())
     }
 
@@ -280,6 +394,9 @@ impl Controller {
                 return Ok(());
             }
             Flag::OpenInvites => next.open_invites = target(next.open_invites),
+            Flag::AutoAcceptRequests => {
+                next.auto_accept_requests = target(next.auto_accept_requests);
+            }
             Flag::RedirectHome => next.redirect_home = target(next.redirect_home),
             Flag::ShowOnLaunch => next.show_on_launch = target(next.show_on_launch),
             Flag::AutoUpdates => next.auto_updates = target(next.auto_updates),
@@ -312,9 +429,7 @@ impl Controller {
 
     pub(super) async fn finish_exit(&mut self, exit: Exit) {
         self.controls.stop_closing();
-        if let Some(window) = self.app.get_webview_window("avatars") {
-            let _ = window.destroy();
-        }
+        self.pulse.disconnect();
         self.session.auto_invite = false;
         self.cancel_travel();
         self.clear_directory();

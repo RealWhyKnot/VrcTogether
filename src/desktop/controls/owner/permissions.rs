@@ -213,7 +213,10 @@ impl Sharing {
                             if self.all_toggles {
                                 self.selected = next.toggles.keys().cloned().collect();
                             } else if self.remembered {
-                                if let Ok(Some(link)) = ui.store.link()
+                                if let Ok(Some(link)) = ui
+                                    .link_id
+                                    .as_deref()
+                                    .map_or_else(|| ui.store.link(), |id| ui.store.get(id))
                                     && let Some(access) = link.access.as_ref()
                                 {
                                     self.selected = access.selection(&next);
@@ -344,16 +347,22 @@ impl Sharing {
             .collect()
     }
 
-    pub(super) async fn save(&self, ui: &Interface, first: bool) -> Result<()> {
+    pub(super) async fn save(&self, ui: &Interface, first: bool) -> Result<Arc<Link>> {
         let mut link = if first {
             let mut secret = [0; 32];
             getrandom::fill(&mut secret).map_err(|_| INVALID)?;
-            Link {
+            Link::new(
+                ui.label.clone(),
                 secret,
-                access: Some(Access::new(ui.user.clone().ok_or(WRONG_USER)?)),
-            }
+                Some(Access::new(ui.user.clone().ok_or(WRONG_USER)?)),
+            )
         } else {
-            ui.store.link()?.ok_or(INVALID)?.as_ref().clone()
+            ui.link_id
+                .as_deref()
+                .map_or_else(|| ui.store.link(), |id| ui.store.get(id))?
+                .ok_or(INVALID)?
+                .as_ref()
+                .clone()
         };
         link.check(ui.user.as_ref())?;
         let access = link.access.as_mut().ok_or(INVALID)?;
@@ -361,7 +370,7 @@ impl Sharing {
         access.all_toggles = self.all_toggles;
         access.owned = self.owned_enabled;
         access.update(&self.snapshot.id, &self.selected, self.library.as_deref());
-        ui.store.save(link, &ui.permission).await
+        ui.store.upsert(link, &ui.permission).await
     }
 
     pub(super) async fn publish(
@@ -445,8 +454,13 @@ impl Sharing {
         self.public.cancel();
         self.previews.cancel();
         self.floats.clear();
+        self.preset_queue.clear();
         if matches!(self.pending, Some(Pending::Toggle(..) | Pending::Param(..))) {
             self.pending = None;
+        }
+        if self.baseline_avatar.as_ref() != Some(&self.snapshot.id) {
+            self.baseline_avatar = Some(self.snapshot.id.clone());
+            self.reset_baseline();
         }
         self.revision += 1;
         if matches!(update, Publish::Edited { .. } | Publish::Catalog) {
@@ -454,7 +468,8 @@ impl Sharing {
         } else {
             self.choose(ui, true, self.owned(), self.public.access)?;
         }
-        packet.send(channel).await
+        packet.send(channel).await?;
+        self.publish_looks(ui, Some(channel)).await
     }
 
     pub(super) async fn update(
@@ -470,6 +485,9 @@ impl Sharing {
         ) {
             return self.edit_public(ui, action, Some(channel)).await;
         }
+        let Some(action) = self.handle_look_or_sync(ui, channel, action).await? else {
+            return Ok(());
+        };
         let Action::Share {
             selection,
             all_toggles,
@@ -557,5 +575,6 @@ pub(in super::super) async fn edit(
     if had_owned {
         sharing.refresh_owned_for_edit(account.as_ref()).await?;
     }
-    sharing.save(ui, false).await
+    sharing.save(ui, false).await?;
+    Ok(())
 }

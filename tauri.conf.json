@@ -8,12 +8,10 @@
       {
         "label": "main",
         "title": "VRC Together",
-        "width": 464,
-        "height": 540,
-        "minWidth": 360,
-        "minHeight": 420,
-        "maxWidth": 560,
-        "maxHeight": 556,
+        "width": 960,
+        "height": 640,
+        "minWidth": 520,
+        "minHeight": 480,
         "center": true,
         "visible": false,
         "focus": false,
@@ -25,7 +23,7 @@
       "capabilities": [
         {
           "identifier": "main-window",
-          "windows": ["main", "avatars"],
+          "windows": ["main"],
           "permissions": ["core:event:allow-listen", "core:event:allow-unlisten"]
         }
       ]

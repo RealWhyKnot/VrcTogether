@@ -10,6 +10,7 @@ use tempfile::NamedTempFile;
 
 pub const MAX_CONFIG: usize = 64 * 1024;
 pub const MAX_PARTY: usize = 24;
+pub const MAX_HOMES: usize = 8;
 
 fn yes() -> bool {
     true
@@ -39,7 +40,9 @@ pub struct Settings {
     pub avatars_enabled: bool,
     pub friends: Vec<Friend>,
     pub home: Option<Home>,
+    pub homes: Vec<Home>,
     pub open_invites: bool,
+    pub auto_accept_requests: bool,
     pub redirect_home: bool,
     pub show_on_launch: bool,
     pub auto_updates: bool,
@@ -55,7 +58,9 @@ impl Default for Settings {
             avatars_enabled: true,
             friends: Vec::new(),
             home: None,
+            homes: Vec::new(),
             open_invites: false,
+            auto_accept_requests: false,
             redirect_home: false,
             show_on_launch: true,
             auto_updates: true,
@@ -74,7 +79,9 @@ struct StoredSettings {
     friend: Option<Friend>,
     friends: Vec<Friend>,
     home: Option<Home>,
+    homes: Vec<Home>,
     open_invites: bool,
+    auto_accept_requests: bool,
     redirect_home: bool,
     show_on_launch: bool,
     auto_updates: bool,
@@ -92,7 +99,9 @@ impl Default for StoredSettings {
             friend: None,
             friends: base.friends,
             home: base.home,
+            homes: base.homes,
             open_invites: base.open_invites,
+            auto_accept_requests: base.auto_accept_requests,
             redirect_home: base.redirect_home,
             show_on_launch: base.show_on_launch,
             auto_updates: base.auto_updates,
@@ -110,7 +119,7 @@ pub fn is_unsafe_text_char(c: char) -> bool {
         )
 }
 
-pub(crate) fn sanitize_text(input: &str, max_chars: usize) -> String {
+pub fn sanitize_text(input: &str, max_chars: usize) -> String {
     input
         .trim()
         .chars()
@@ -206,18 +215,119 @@ impl Settings {
         self.friends.remove(index);
         if self.friends.is_empty() {
             self.open_invites = false;
+            self.auto_accept_requests = false;
         }
         Ok(())
     }
 
     pub fn set_home(&mut self, value: &str, name: &str) -> Result<(), &'static str> {
+        self.add_home(value, name, true)
+    }
+
+    pub fn add_home(
+        &mut self,
+        value: &str,
+        name: &str,
+        activate: bool,
+    ) -> Result<(), &'static str> {
         let link = Launch::parse(value)?;
         let name = label(name)?;
-        if self.home.as_ref().is_none_or(|h| h.link != link) {
+        let entry = Home {
+            link: link.clone(),
+            name,
+        };
+        if let Some(existing) = self.homes.iter_mut().find(|h| h.link == link) {
+            existing.name = entry.name.clone();
+        } else {
+            if self.homes.len() >= MAX_HOMES {
+                return Err("You can save up to 8 homes.");
+            }
+            self.homes.push(entry.clone());
+        }
+        if activate || self.home.is_none() {
+            if self.home.as_ref().is_none_or(|h| h.link != link) {
+                self.pending_steam_user = None;
+            }
+            self.home = Some(entry);
+        }
+        Ok(())
+    }
+
+    pub fn edit_home(
+        &mut self,
+        current: &Launch,
+        value: &str,
+        name: &str,
+    ) -> Result<(), &'static str> {
+        let link = Launch::parse(value)?;
+        let name = label(name)?;
+        if let Some(index) = self.homes.iter().position(|h| h.link == *current) {
+            if link != *current && self.homes.iter().any(|h| h.link == link) {
+                return Err("This home is already saved.");
+            }
+            self.homes[index] = Home {
+                link: link.clone(),
+                name: name.clone(),
+            };
+        } else if self.home.as_ref().is_some_and(|h| h.link == *current) {
+            self.homes.push(Home {
+                link: link.clone(),
+                name: name.clone(),
+            });
+        } else {
+            return Err("Choose a saved home first.");
+        }
+        if self.home.as_ref().is_some_and(|h| h.link == *current) {
+            if link != *current {
+                self.pending_steam_user = None;
+            }
+            self.home = Some(Home { link, name });
+        }
+        Ok(())
+    }
+
+    pub fn select_home(&mut self, link: &Launch) -> Result<(), &'static str> {
+        let found = self
+            .homes
+            .iter()
+            .find(|h| h.link == *link)
+            .cloned()
+            .ok_or("Choose a saved home first.")?;
+        if self.home.as_ref().is_none_or(|h| h.link != found.link) {
             self.pending_steam_user = None;
         }
-        self.home = Some(Home { link, name });
+        self.home = Some(found);
         Ok(())
+    }
+
+    pub fn remove_saved_home(&mut self, link: &Launch) -> Result<(), &'static str> {
+        let removed_active = self.home.as_ref().is_some_and(|h| h.link == *link);
+        let pos = self.homes.iter().position(|h| h.link == *link);
+        if pos.is_none() && !removed_active {
+            return Err("Choose a saved home first.");
+        }
+        if let Some(index) = pos {
+            self.homes.remove(index);
+        }
+        if removed_active {
+            self.pending_steam_user = None;
+            self.home = self.homes.first().cloned();
+            if self.home.is_none() {
+                self.redirect_home = false;
+            }
+        }
+        Ok(())
+    }
+
+    pub fn remove_home(&mut self) {
+        if let Some(active) = self.home.take() {
+            self.homes.retain(|h| h.link != active.link);
+        }
+        self.pending_steam_user = None;
+        self.home = self.homes.first().cloned();
+        if self.home.is_none() {
+            self.redirect_home = false;
+        }
     }
 
     pub fn validate(&self) -> Result<(), &'static str> {
@@ -231,10 +341,20 @@ impl Settings {
                 return Err("Check the party list in settings.");
             }
         }
+        if self.homes.len() > MAX_HOMES {
+            return Err("You can save up to 8 homes.");
+        }
+        let mut seen_homes = BTreeSet::new();
+        for h in &self.homes {
+            label(&h.name)?;
+            if !seen_homes.insert(h.link.location().to_ascii_lowercase()) {
+                return Err("Check the saved homes in settings.");
+            }
+        }
         if let Some(h) = &self.home {
             label(&h.name)?;
         }
-        if self.open_invites && self.friends.is_empty() {
+        if (self.open_invites || self.auto_accept_requests) && self.friends.is_empty() {
             return Err("Add a friend first.");
         }
         if (self.redirect_home || self.pending_steam_user.is_some()) && self.home.is_none() {
@@ -259,13 +379,22 @@ impl Settings {
         if let Some(friend) = stored.friend.take() {
             stored.friends.push(friend);
         }
+        if let Some(active) = &stored.home {
+            if !stored.homes.iter().any(|h| h.link == active.link) {
+                stored.homes.insert(0, active.clone());
+            }
+        } else if let Some(first) = stored.homes.first().cloned() {
+            stored.home = Some(first);
+        }
         let settings = Self {
             party_enabled: stored.party_enabled,
             home_enabled: stored.home_enabled,
             avatars_enabled: stored.avatars_enabled,
             friends: stored.friends,
             home: stored.home,
+            homes: stored.homes,
             open_invites: stored.open_invites,
+            auto_accept_requests: stored.auto_accept_requests,
             redirect_home: stored.redirect_home,
             show_on_launch: stored.show_on_launch,
             auto_updates: stored.auto_updates,

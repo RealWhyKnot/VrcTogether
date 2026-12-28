@@ -15,6 +15,7 @@ pub enum Reason {
     Home,
     Incoming,
     Manual,
+    Join,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -180,19 +181,46 @@ impl Controller {
                     wave.total = wave.total.saturating_sub(1);
                     continue;
                 }
+                if wave.automatic
+                    && self.pulse.connected
+                    && let Some(live) = self.pulse.live(&id)
+                {
+                    if live
+                        .location
+                        .as_ref()
+                        .is_some_and(|loc| wave.room.link.same_room(loc.location()))
+                    {
+                        self.invite_states.insert(id, InviteOutcome::Here);
+                        wave.here += 1;
+                        wave.completed += 1;
+                        continue;
+                    }
+                    if live.presence == vrctogether::api::Presence::Offline {
+                        self.invite_states.insert(id, InviteOutcome::Offline);
+                        wave.offline += 1;
+                        wave.completed += 1;
+                        continue;
+                    }
+                }
+                let skip_presence =
+                    wave.automatic && self.pulse.connected && self.pulse.live(&id).is_some();
                 wave.current = Some(id.clone());
-                chosen = Some((id, wave.room.clone(), wave.automatic));
+                chosen = Some((id, wave.room.clone(), wave.automatic, skip_presence));
                 break;
             }
             chosen
         };
-        if let Some((id, room, automatic)) = next {
+        if let Some((id, room, automatic, skip_presence)) = next {
             let delay = if pace { INVITE_PACE } else { Duration::ZERO };
             self.inviting.start(async move {
                 if !delay.is_zero() {
                     sleep(delay).await;
                 }
-                api.invite(&id, &room, automatic).await
+                if skip_presence {
+                    api.send_invite(&id, &room).await
+                } else {
+                    api.invite(&id, &room, automatic).await
+                }
             });
         } else if let Some(wave) = self.wave.take() {
             self.last_send = Some(Instant::now());
@@ -338,22 +366,35 @@ impl Controller {
 
     pub fn open(&mut self, link: Launch, reason: Reason) -> Result<(), &'static str> {
         if reason == Reason::Incoming && !self.cfg.party_enabled
-            || reason != Reason::Incoming && !self.cfg.home_enabled
+            || matches!(reason, Reason::Home | Reason::Manual) && !self.cfg.home_enabled
         {
             return Err("Turn this feature on in Settings first.");
         }
-        let game = self.game.ok_or("Start VRChat first.")?;
-        if self.session.in_room(&link) {
-            return Err("You’re already in this instance.");
-        }
         if self.opening.busy() {
             return Err("An instance is already opening.");
+        }
+        let Some(game) = self.game else {
+            if !matches!(reason, Reason::Manual | Reason::Join) {
+                return Err("Start VRChat first.");
+            }
+            self.reason = Some(reason);
+            self.feedback = None;
+            self.opening.start(async move {
+                tokio::task::spawn_blocking(move || platform::open_vrchat_launch(&link))
+                    .await
+                    .map_err(|_| "Couldn’t start VRChat. Open VRChat first and try again.")?
+                    .map_err(|_| "Couldn’t start VRChat. Open VRChat first and try again.")
+            });
+            return Ok(());
+        };
+        if self.session.in_room(&link) {
+            return Err("You’re already in this instance.");
         }
         self.reason = Some(reason);
         let delay = match reason {
             Reason::Incoming => 300,
             Reason::Home => self.cfg.settle_delay_ms,
-            Reason::Manual => 0,
+            Reason::Manual | Reason::Join => 0,
         };
         self.feedback = None;
         self.opening.start(async move {
@@ -417,10 +458,24 @@ impl Controller {
         }
         let now = self.started.elapsed();
         for (line, seed) in batch.lines {
+            let prev_room = self.session.room.clone();
             let generation = self.session.room_generation;
             let action = self.session.line(&line, &self.cfg, now, seed);
             if self.session.room_generation != generation {
                 self.cancel_travel();
+                if let Some(prev) = prev_room
+                    && self
+                        .session
+                        .room
+                        .as_ref()
+                        .is_none_or(|cur| cur.link != prev.link)
+                {
+                    self.pulse.record_recent(&prev);
+                }
+                self.pulse.on_room_change(self.session.room.as_ref());
+                if let Some(room) = self.session.room.as_ref() {
+                    self.controls.broadcast_room(room);
+                }
             }
             let current_arrived = self.wave.as_ref().is_some_and(|wave| {
                 wave.automatic

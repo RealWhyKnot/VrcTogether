@@ -8,6 +8,8 @@ use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System};
 use tauri::{AppHandle, Manager};
 use tokio::net::windows::named_pipe::NamedPipeClient;
 use url::Url;
+use vrctogether::links::Launch;
+use windows_registry::CURRENT_USER;
 use windows_sys::Win32::{
     System::Pipes::GetNamedPipeServerProcessId,
     UI::{
@@ -114,6 +116,26 @@ pub fn show(app: &AppHandle, focus: bool) {
     }
 }
 
+fn shell_open(target_str: &str) -> bool {
+    let verb: Vec<u16> = OsStr::new("open").encode_wide().chain([0]).collect();
+    let target: Vec<u16> = OsString::from(target_str)
+        .encode_wide()
+        .chain([0])
+        .collect();
+    // SAFETY: `verb` and `target` are NUL-terminated UTF-16 strings kept alive for the call.
+    let result = unsafe {
+        ShellExecuteW(
+            std::ptr::null_mut(),
+            verb.as_ptr(),
+            target.as_ptr(),
+            std::ptr::null(),
+            std::ptr::null(),
+            SW_SHOWNORMAL,
+        )
+    };
+    result.addr() > 32
+}
+
 pub fn open_external(url: &Url) -> io::Result<()> {
     if url.scheme() != "https"
         || url.host_str() != Some("vrchat.com")
@@ -129,24 +151,35 @@ pub fn open_external(url: &Url) -> io::Result<()> {
             "Unsupported sign-in address.",
         ));
     }
-    let verb: Vec<u16> = OsStr::new("open").encode_wide().chain([0]).collect();
-    let target: Vec<u16> = OsString::from(url.as_str())
-        .encode_wide()
-        .chain([0])
-        .collect();
-    // SAFETY: `verb` and `target` are NUL-terminated UTF-16 strings kept alive for the call.
-    let result = unsafe {
-        ShellExecuteW(
-            std::ptr::null_mut(),
-            verb.as_ptr(),
-            target.as_ptr(),
-            std::ptr::null(),
-            std::ptr::null(),
-            SW_SHOWNORMAL,
-        )
-    };
-    if result.addr() <= 32 {
+    if !shell_open(url.as_str()) {
         return Err(io::Error::other("Could not open browser."));
     }
     Ok(())
+}
+
+pub fn open_vrchat_launch(launch: &Launch) -> io::Result<()> {
+    let uri = launch.url();
+    if !uri.starts_with("vrchat://launch?")
+        || uri
+            .chars()
+            .any(|c| c.is_control() || c.is_whitespace() || matches!(c, '"' | '\'' | '\\'))
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "Invalid VRChat launch link.",
+        ));
+    }
+    if shell_open(&uri) {
+        return Ok(());
+    }
+    let has_steam = CURRENT_USER
+        .open(r"Software\Valve\Steam")
+        .and_then(|k| k.get_string("SteamPath"))
+        .is_ok();
+    if has_steam && shell_open(&format!("steam://rungameid/438100//--url={uri}")) {
+        return Ok(());
+    }
+    Err(io::Error::other(
+        "Couldn’t start VRChat. Open VRChat first and try again.",
+    ))
 }

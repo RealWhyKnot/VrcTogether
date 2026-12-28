@@ -1,17 +1,21 @@
 mod floats;
 mod library;
+mod looks;
 mod permissions;
+pub(super) mod session;
 
 pub(super) use library::Timing;
 pub(super) use permissions::edit;
+pub(super) use session::{resume, run};
 
 use super::{
     catalog::{self, Account, Restored},
+    looks::LookStore,
     menu,
     previews::Previews,
     protocol::{
-        self, Action, CONFIRM_LIMIT, Change, DURATION, Event, Feedback, Grant, INVALID, Interface,
-        Packet, PublicAccess, Request, Result,
+        self, Action, CONFIRM_LIMIT, Change, CompanionSignal, DURATION, Event, Feedback, Grant,
+        INVALID, Interface, Packet, PublicAccess, Request, Result,
     },
     public::{Roster, Work},
     remember::Link,
@@ -19,7 +23,11 @@ use super::{
 };
 use floats::FloatQueue;
 use library::AutoRefresh;
-use std::{collections::BTreeMap, sync::Arc, time::Duration};
+use std::{
+    collections::{BTreeMap, VecDeque},
+    sync::Arc,
+    time::Duration,
+};
 use tokio::time::{Instant, sleep_until};
 use vrctogether::{
     api::Library,
@@ -74,6 +82,13 @@ struct Sharing {
     auto_refresh: AutoRefresh,
     previews: Previews,
     remembered: bool,
+    looks: LookStore,
+    baseline: BTreeMap<String, ParamValue>,
+    baseline_avatar: Option<AvatarId>,
+    last_looks: Vec<String>,
+    last_can_restore: bool,
+    preset_queue: VecDeque<(String, ParamValue)>,
+    preset_due: Instant,
 }
 
 impl Sharing {
@@ -86,6 +101,7 @@ impl Sharing {
         let device = Device::connect(endpoint).await?;
         let snapshot = device.snapshot().await?;
         let now = Instant::now();
+        let looks = LookStore::open(ui.store.base_dir(), ui.user.as_ref());
         Ok(Self {
             device,
             snapshot,
@@ -108,6 +124,13 @@ impl Sharing {
             auto_refresh: AutoRefresh::new(timing, now),
             previews: Previews::new(),
             remembered: false,
+            looks,
+            baseline: BTreeMap::new(),
+            baseline_avatar: None,
+            last_looks: Vec::new(),
+            last_can_restore: false,
+            preset_queue: VecDeque::new(),
+            preset_due: now,
         })
     }
 
@@ -183,6 +206,21 @@ impl Sharing {
             }
             .send(channel)
             .await;
+        }
+        match request.change {
+            Change::RestoreLook => return self.restore_baseline(ui, Some(channel)).await,
+            Change::ApplyLook => return self.apply_look(ui, Some(channel), index).await,
+            Change::SaveLook(name) => return self.save_look(ui, Some(channel), &name).await,
+            Change::DeleteLook => return self.delete_look(ui, Some(channel), index).await,
+            Change::PushHome(link, name) => {
+                self.handle_remote_home(ui, link, name);
+                return Ok(());
+            }
+            Change::PushRoom(link, _) => {
+                self.handle_remote_room(ui, link);
+                return Ok(());
+            }
+            _ => {}
         }
         if let Change::SetParam(ParamValue::Float(value)) = request.change {
             if matches!(self.pending, Some(Pending::Avatar(..))) {
@@ -262,7 +300,14 @@ impl Sharing {
                 ui.permission.apply(|| self.device.wear(&avatar.id))?;
                 return self.wearing(ui, channel, avatar.id.clone()).await;
             }
-            Change::Preview | Change::MenuIcon => return Err(INVALID.into()),
+            Change::Preview
+            | Change::MenuIcon
+            | Change::RestoreLook
+            | Change::ApplyLook
+            | Change::SaveLook(_)
+            | Change::DeleteLook
+            | Change::PushHome(_, _)
+            | Change::PushRoom(_, _) => return Err(INVALID.into()),
         }
         self.refresh = Instant::now() + Duration::from_millis(80);
         Ok(())
@@ -327,7 +372,12 @@ impl Sharing {
             if self.all_toggles {
                 self.selected = next.toggles.keys().cloned().collect();
             } else if self.remembered {
-                let link = ui.store.link()?.ok_or(INVALID)?;
+                let link = ui
+                    .link_id
+                    .as_deref()
+                    .and_then(|id| ui.store.get(id).ok().flatten())
+                    .or_else(|| ui.store.link().ok().flatten())
+                    .ok_or(INVALID)?;
                 self.selected = link.access.as_ref().ok_or(INVALID)?.selection(&next);
             } else if switched_avatar {
                 self.selected.clear();
@@ -413,6 +463,9 @@ impl Sharing {
             }
             Self::reply(ui, channel, feedback).await?;
         }
+        if self.can_restore() != self.last_can_restore {
+            self.publish_looks(ui, Some(channel)).await?;
+        }
         self.sync_public_disk(ui, channel).await
     }
 
@@ -442,6 +495,9 @@ impl Sharing {
                         None => std::future::pending::<()>().await,
                     }
                 } => self.flush_floats(ui).await?,
+                () = sleep_until(self.preset_due), if !self.preset_queue.is_empty() => {
+                    self.flush_preset_step(ui).await?;
+                }
                 () = sleep_until(self.refresh) => self.refresh(ui, &mut channel, account).await?,
                 () = sleep_until(self.auto_refresh.next_due()), if self.owned_enabled && account.is_some() && self.auto_refresh.can_start() && self.pending.is_none() => {
                     if let Some(acct) = account {
@@ -468,104 +524,4 @@ impl Sharing {
             }
         }
     }
-}
-
-async fn confirm(ui: &mut Interface, channel: &mut Channel) -> Result<bool> {
-    let deadline = Instant::now() + CONFIRM_LIMIT;
-    let mut heartbeat = protocol::heartbeat();
-    let allowed = channel.can_remember && ui.user.is_some();
-    ui.emit(Event::Confirm {
-        number: channel.number.clone(),
-        owner: true,
-        remember: allowed,
-    })?;
-    loop {
-        tokio::select! {
-            () = sleep_until(deadline) => return Err("Approval timed out. Create a new invite.".into()),
-            _ = heartbeat.tick() => channel.send(&[0]).await?,
-            action = ui.actions.recv() => return match action {
-                Some(Action::Approve { number, remember }) if number == channel.number && (!remember || allowed) => Ok(remember),
-                _ => Err(INVALID.into()),
-            },
-            data = channel.receive() => if data? != [0] { return Err(INVALID.into()) },
-        }
-    }
-}
-
-pub(super) async fn run(
-    relay: &str,
-    endpoint: Endpoint,
-    account: Option<Account>,
-    ui: &mut Interface,
-) -> Result<()> {
-    let mut sharing = Sharing::open(endpoint, ui, account.as_ref(), Timing::DEFAULT).await?;
-    sharing.prepare(ui, account.as_ref()).await?;
-    sharing.auto_refresh.reset(Instant::now());
-    ui.emit(Event::Loading { library: false })?;
-    let invite = Invite::create(relay).await?;
-    ui.emit(Event::Invite {
-        code: invite.code(),
-    })?;
-    let mut channel = invite.pair(true, false).await?;
-    if confirm(ui, &mut channel).await? {
-        sharing.device.check(&sharing.snapshot.id).await?;
-        sharing.save(ui, true).await?;
-        sharing.remembered = true;
-        let secret = ui.store.link()?.ok_or(INVALID)?.secret;
-        ui.emit(Event::Remembered)?;
-        Packet::Remember { secret }.send(&mut channel).await?;
-    }
-    sharing.live(ui, channel, account.as_ref()).await
-}
-
-pub(super) async fn resume(
-    relay: &str,
-    endpoint: Endpoint,
-    account: Option<Account>,
-    agent: Option<String>,
-    link: Arc<Link>,
-    ui: &mut Interface,
-) -> Result<()> {
-    resume_with_timing(relay, endpoint, account, agent, link, ui, Timing::DEFAULT).await
-}
-
-pub(super) async fn resume_with_timing(
-    relay: &str,
-    endpoint: Endpoint,
-    account: Option<Account>,
-    agent: Option<String>,
-    link: Arc<Link>,
-    ui: &mut Interface,
-    timing: Timing,
-) -> Result<()> {
-    let access = link.access.as_ref().ok_or(INVALID)?;
-    link.check(ui.user.as_ref())?;
-    let mut channel = Invite::resume(relay, link.secret, true).await?;
-    let mut sharing = Sharing::open(endpoint, ui, account.as_ref(), timing).await?;
-    sharing.all_toggles = access.all_toggles;
-    sharing.owned_enabled = access.allows_owned();
-    sharing.selected = access.selection(&sharing.snapshot);
-    sharing.remembered = true;
-    let restored = catalog::restore(
-        &link,
-        &sharing.snapshot.id,
-        account.as_ref(),
-        agent,
-        ui,
-        &mut channel,
-    )
-    .await?;
-    match restored {
-        Restored::Fresh(library) => {
-            sharing.library = library;
-            sharing.auto_refresh.reset(Instant::now());
-        }
-        Restored::Cached(library) => {
-            sharing.library = library;
-            sharing.auto_refresh.schedule_soon(Instant::now());
-        }
-    }
-    sharing.public.access = access.public;
-    sharing.public.merge(&mut sharing.library)?;
-    sharing.live(ui, channel, account.as_ref()).await
 }
