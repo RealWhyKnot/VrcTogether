@@ -44,16 +44,16 @@ You can also [build from source](#build-from-source).
 ## Get started
 
 1. Open VRChat and join the instance you want to share.
-2. In VRC Together, select **Set home**, choose **Use current instance** (or paste a VRChat launch link), give it a name, and save.
-3. Click **Copy link** beside your home and send the link privately. To share the room you’re in without saving it as home, use the copy button beside the world name. Your friends still need access to the instance.
+2. Click **Set home** in VRC Together. Leave **Current world** selected to use the room you just joined, or choose **Paste link** to use a link someone sent you. Give it a name and click **Save**.
+3. Use the copy button beside your home or current room to get its link. Send it privately. Your friends still need access to the instance.
 4. Select **Add friends** to set up your party board. If you're signed in, you can search your VRChat friends list (friends currently in VRChat show up first). Otherwise paste a profile link or `usr_` ID manually.
-5. Check the friends you want in tonight's party. Turn on **Open party invites** if you want incoming invites from active party members to open as they arrive.
+5. Check the friends you want in your party. Under **Settings** → **Play**, turn on **Open party invites** to open their incoming invites automatically.
 
-The first time you save a home, **Redirect Go Home** turns on. You can pause it from the main window or the tray menu and use **Open home** manually whenever you want.
+**Redirect Go Home** turns on when you save your first home. To turn it off, use **Settings** → **Play** or the tray menu. You can still open your home manually.
 
 ## Send party invites
 
-Select **Sign in** and enter your VRChat username or email and password, plus your authenticator or email code if your account uses two-factor authentication. You can also select **QR code** to scan with a device already signed in to VRChat, or select **Open browser** to approve the code in your regular browser.
+Select **Sign in** and enter your VRChat username or email and password, plus your authenticator or email code if your account uses two-factor authentication. You can also select **Use QR code** to scan with a device already signed in to VRChat, or select **Open browser** to approve the code in your regular browser.
 
 Click **Invite party** (or **Invite now** when one friend is checked) to invite everyone active on your board. People already in your room get skipped, and invites go out one at a time with a short delay between them so VRChat doesn't rate-limit your account. Each row shows live status (`Inviting…`, `Queued`, `Invited`, `Here`, `Offline`, or `Failed`). You can cancel mid-wave or send a single invite directly from someone's row.
 
@@ -63,12 +63,12 @@ Signing out deletes `session.bin`, ends the session with VRChat, and clears the 
 
 ## Settings and updates
 
-Open **Settings** in the sidebar to turn Party, Shared home, or Avatar controls on or off without losing your party list, saved homes, or friend links, and to manage startup, Steam launch options, imports, and updates.
+Click the gear to open **Settings**. You can turn **Party**, **Homes** and **Avatars** off without losing what you’ve saved.
 
 - **Start with Windows** runs VRC Together in the tray (`--watch`). **Show when VRChat starts** controls whether the window opens when the game launches.
 - **Steam launch options** waits until VRChat and any other Steam games close. On the first edit it backs up `localconfig.vdf` to `localconfig.vdf.vrctogether.bak`, swaps in your shared home link while leaving other launch flags alone, and restarts Steam if it was running. Picking a different home later asks for confirmation again.
-- **Import file** reads a `config.json` from the older helper scripts and ignores executable paths or queued Steam changes. Older single-friend `settings.json` files migrate automatically into the party list.
-- **Automatic updates** checks GitHub at startup and every 15 minutes in signed release builds. Updates verify the Ed25519 minisign signature and signed version before staging, then install when you quit while VRChat is closed.
+- **Import settings** reads a `config.json` from the older helper scripts and ignores executable paths or queued Steam changes. Older single-friend `settings.json` files migrate automatically into the party list.
+- With **Automatic updates** on, signed builds check GitHub when you start VRC Together and every 15 minutes after that. The app checks the signature and version before it offers you an update. It installs the update when you quit while VRChat is closed.
 
 Check the [setup guide](docs/setup.md) for link formats, Steam backup recovery, and troubleshooting. Every local file and network request is listed in [docs/privacy.md](docs/privacy.md).
 

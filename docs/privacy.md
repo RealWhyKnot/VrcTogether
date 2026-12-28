@@ -12,7 +12,7 @@ You'll find the app's own files under `%LOCALAPPDATA%\app.vrctogether.desktop`:
 - When you click **Repair**, the app keeps a copy of the broken file as `settings.invalid-<id>.json`.
 - `desktop.log` has short status and error messages. Once it hits about 64 KB, the app starts a new file and keeps one old copy.
 - When you sign in, Windows encrypts your VRChat session cookies and account details in `session.bin` for your Windows account so you stay signed in across restarts. Signing out or session expiry deletes it, or writes an empty `session.revoked` file if another program has it locked so the old session won't be restored.
-- `avatar-links.bin` holds Windows-encrypted pairing keys for up to 6 remembered friends per Windows account. Older `avatar-link.bin` files migrate over on startup. On the wearer's PC, each entry also saves their VRChat user ID, the controls shared per avatar, public avatar settings, and whether **Sync home** or **Follow friend** is enabled. Shared owned avatars also cache their IDs, names, and thumbnail URLs there.
+- `avatar-links.bin` holds Windows-encrypted pairing keys for up to 6 remembered friends per Windows account. Older `avatar-link.bin` files migrate over on startup. On the wearer's PC, each entry also saves their VRChat user ID, the controls shared per avatar, public avatar settings, and whether **Sync shared home** or **Share and follow world changes** is enabled. Shared owned avatars also cache their IDs, names, and thumbnail URLs there.
 - Each VRChat account also gets `looks-<account hash>.bin` for saved avatar looks (up to 24 per avatar) and `public-<account hash>.bin` for its public avatar list, both encrypted by Windows. Forgetting a friend leaves both files alone.
 - If you forget a friend while another program has the file open, you might see an empty `avatar-links.revoked` file next to it. VRC Together won't load saved pairing keys while that file is around.
 - Windows WebView2 also keeps its own browser cache folder for the app window.
@@ -41,7 +41,7 @@ VRC Together verifies that `VRChat.exe` owns the OSC and OSCQuery ports from the
 
 For public avatars, your PC checks each avatar ID with VRChat. When a friend adds a public avatar, their PC sends you the ID over the encrypted link. Before switching, your PC checks that the avatar is still public and that your signed-in account matches the game, then asks VRChat to wear it.
 
-Your friend sees the avatar names and thumbnails you share, which avatar you're wearing if it's on that list, shared control states, and saved looks for that avatar. If you turn on **Sync home** or **Follow friend** for someone, your active home link or current room link goes to that friend over the same encrypted connection.
+Your friend sees the avatar names and thumbnails you share, which avatar you're wearing if it's on that list, shared control states, and saved looks for that avatar. Room links go through the same encrypted connection. **Sync shared home** sends your active home. **Share and follow world changes** sends a link when you change rooms. Both are off by default.
 
 The two PCs encrypt messages end to end. The relay at `whyknot.dev` sees both IP addresses, when you connect, and how much data you send. It pairs the two connections by a room ID derived from the key. If you remember a friend, you'll use the same room ID next time.
 
@@ -57,7 +57,7 @@ Signed release builds check GitHub for a version file and download newer install
 
 ## Remove your data
 
-Open **Avatars**, pick a friend, and click **Forget** to delete their saved key from this PC. Signing out of VRChat does not touch your saved links. Your friend will need to forget the link on their own PC too.
+To unpair with someone, pick their name in **Avatars**, open the connection settings and choose **Forget friend**. That deletes the key on your PC. Your friend can do the same on theirs. Signing out of VRChat leaves your pairings alone.
 
 To remove the rest, turn off **Start with Windows**, cancel any pending Steam change, sign out, and quit from the tray. You can then delete the app's local data folder. If you changed Steam launch options, [remove the link in Steam](setup.md#change-where-steam-starts-vrchat) and decide whether to keep the backup.
 
