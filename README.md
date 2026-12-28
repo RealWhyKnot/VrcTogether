@@ -20,7 +20,7 @@ Shared home redirects and incoming invites run locally from VRChat's output log 
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/assets/session-dark.png">
-    <img src="docs/assets/session-light.png" width="464" alt="VRC Together session window showing Lantern Lake with a party board and shared home controls">
+    <img src="docs/assets/session-light.png" width="720" alt="VRC Together window showing Lantern Lake with live party status and saved homes">
   </picture>
 </p>
 
@@ -34,11 +34,11 @@ You can also [build from source](#build-from-source).
 
 | Feature | What it does |
 | --- | --- |
-| Shared home | Save a VRChat launch link or pick your current instance, then open it with one click or copy the link to share privately. |
+| Shared home | Save up to 8 VRChat launch links or pick your current instance, open your active home even when VRChat is closed, or copy a link to share privately. |
 | Redirect Go Home | When you press Go Home in VRChat and your normal home finishes loading, VRC Together sends the shared home link to VRChat so you can confirm the move. |
 | Party roster | Save up to 24 friends by profile link or `usr_` ID and check who is active for the current session. |
 | Open party invites | Watches VRChat's log for incoming invites from anyone checked on your party board and opens them in VRChat automatically. |
-| [Avatar controls](docs/setup.md#share-avatar-controls) | Pick the OSC toggles your friend can use. Sign in if you’d like them to switch between your uploads, purchases or a list of public avatars. |
+| [Avatar controls](docs/setup.md#share-avatar-controls) | Pick the OSC controls your friend can use, save outfit looks, and keep remembered links active in the tray. Sign in to share uploads, purchases, or public avatars. |
 | Steam launch options | Optional setting that backs up Steam's `localconfig.vdf` and points VRChat's launch link at your shared home once Steam and games are idle. |
 
 ## Get started
@@ -59,13 +59,11 @@ Click **Invite party** (or **Invite now** when one friend is checked) to invite 
 
 Turning on **Invite on world change** invites your active party automatically whenever you enter a new world, then turns itself back off when VRChat closes. Before sending an automatic invite, it checks presence and skips anyone who is already there, traveling there, or offline.
 
-Your VRChat session stays in RAM only. Signing out or quitting from the tray ends the session and clears the loaded friends list.
+Signing out deletes `session.bin`, ends the session with VRChat, and clears the loaded friends list.
 
 ## Settings and updates
 
-Open **Settings** and choose **Features** to turn Party, Shared home or Avatar controls on or off. You’ll keep your party list, home and saved connection.
-
-Open the gear icon for startup, Steam launch options, imports, and updates.
+Open **Settings** in the sidebar to turn Party, Shared home, or Avatar controls on or off without losing your party list, saved homes, or friend links, and to manage startup, Steam launch options, imports, and updates.
 
 - **Start with Windows** runs VRC Together in the tray (`--watch`). **Show when VRChat starts** controls whether the window opens when the game launches.
 - **Steam launch options** waits until VRChat and any other Steam games close. On the first edit it backs up `localconfig.vdf` to `localconfig.vdf.vrctogether.bak`, swaps in your shared home link while leaving other launch flags alone, and restarts Steam if it was running. Picking a different home later asks for confirmation again.

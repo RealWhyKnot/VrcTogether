@@ -1,115 +1,121 @@
 # Set up VRC Together
 
-A shared home points to one **instance**. You can give it any name you like. Only the link needs to match across everyone’s PC.
+Everything sits in one window with **Play**, **Avatars**, and **Settings** on the left (they move to a top bar when the window gets narrow). Closing the window leaves VRC Together running in the system tray along with any remembered avatar links.
 
-<img src="assets/home.png" width="464" alt="Shared home editor with the Use current instance button">
+## Saved homes
 
-## Choose your features
+A shared home points to one VRChat **instance**. You can keep up to 8 homes under **Homes**, give each one any name you like, and click **Use** to pick which one is active. Only the link has to match across everyone's PC.
 
-Open **Settings** and select **Features**. Turning off **Party** stops invites. Turning off **Shared home** stops redirects and cancels a pending Steam change. It won’t undo a launch option you’ve already set in Steam.
+<img src="assets/home.png" width="464" alt="Add home dialog with Current world and Paste link options">
 
-Turning off **Avatar controls** ends the session and stops automatic reconnection. Your saved connection still works when you turn it back on. To remove the connection, open **Avatar controls** and choose **Forget friend**.
+When you're in a world, **+ Add** starts on **Current world** and fills in the link for you. Check the name before you save. If your friends need an invite or an access code, pick **Paste link** and paste the full launch link from VRChat.
 
-## Which link should I paste?
+Hit **Open home** to join your active home (if VRChat is closed, VRC Together opens the game straight into that room). **Copy** next to a home copies its link, while **Copy link** beside the world name at the top of **Play** copies your current room. Any rooms you visited earlier in the same run appear under **Rejoin**.
 
-When you’re in a world, **Set home** starts with **Use current instance** selected. Check the name before saving. If your friends need an invitation or an access code, choose **Use a link** and paste the full launch link from VRChat.
-
-Use the copy button beside the world name for a link to your current instance. **Copy link** beside your home copies the saved link instead.
-
-VRC Together accepts these formats. The words in angle brackets stand for your own values.
+VRC Together accepts these formats (replace the parts in angle brackets with your own IDs):
 
 - `https://vrchat.com/home/launch?worldId=<world>&instanceId=<instance>`
 - `vrchat://launch?id=<world>:<instance>`
 - `<world>:<instance>`
 
-A world ID starts with `wrld_`. Keep the whole instance ID, including anything after `~`. A world page alone doesn’t pick an instance. For a shortened link, open it on VRChat first and copy the full launch URL.
+A world ID starts with `wrld_`. Keep the whole instance ID, including anything after `~`. A world page by itself won't pick an instance. If someone sent a short link, open it in VRChat first and copy the full launch URL.
+
+## Choose your features
+
+Open **Settings** and look under **Features**. You can switch off **Party** to stop invites, or switch off **Shared home** to stop redirects and cancel a waiting Steam edit (a launch option already saved in Steam stays as it is).
+
+If you turn off **Avatar controls**, live links close and automatic reconnect pauses, though your saved friends come right back when you turn it on again. Use **Forget** in **Avatars** if you want to remove a link for good.
 
 ## Add friends to your party
 
-Click **Add friends** the first time. After that, look for **+ Add** next to the invite button.
+Click **+ Add** next to **Party** on **Play**.
 
 - When signed in, search your VRChat friends list (friends currently in VRChat sort to the top, followed by web-active and offline friends) and click **Add** on as many people as you want, up to 24 saved friends.
 - To pick someone with the keyboard, press the down arrow in the search box, move to their name, then press Enter or Space. If only one name matches, press Enter in the search box to add them.
-- Select **Added** and confirm to remove someone from your party. They stay on your VRChat friends list.
-- Signed in or signed out, you can always add someone manually by pasting `https://vrchat.com/home/user/<user>` or a full ID starting with `usr_`. The name you enter is a local label.
-- Use the checkboxes on the party board to pick who is active for the current session without removing your regulars. Both manual/automatic invites and **Open party invites** apply only to checked members.
+- Click **Added** and confirm to remove someone from your party board. They stay on your VRChat friends list.
+- Signed in or signed out, you can always add someone by pasting `https://vrchat.com/home/user/<user>` or a full `usr_` ID. The name you type is just a local label.
+- Checked friends are the ones active for your current session. Your regulars stay on the board even when unchecked, and manual invites, world-change invites, **Open party invites**, and **Auto-invite requests** only apply to people who are checked.
 
-## Sign in to send invites
+When you're signed in, each row shows live status (`Here`, `In VRChat`, `Online`, `Traveling`, or `Offline`). You can **Invite** someone to your world, **Join** a friend in a joinable room, or click **Ask** to send an invite request when they're in a private room. If an instance queue opens for you, a banner shows up at the top of **Play** so you can jump right in.
+
+## Sign in to VRChat
 
 <img src="assets/sign-in.png" width="464" alt="Sign in to VRChat dialog with username, password, and QR code options">
 
-Select **Sign in** and enter your VRChat username or email and password. If VRChat asks for two-factor verification, enter the 6-digit authenticator or email code (or switch to a recovery code when offered).
+Click your account button at the bottom of the left sidebar (or **Sign in** under **Settings**) and enter your VRChat username or email and password. If VRChat asks for two-factor verification, enter the 6-digit authenticator or email code, or switch to a recovery code if offered.
 
-You can also choose **Use QR code** to scan with a device already signed in to VRChat, or select **Open browser** to approve the code in your regular browser. Treat both the QR code and the text code as private. Cancel if you didn’t start the request.
+You can also click **Use QR code** to scan with a phone or device already signed in to VRChat, or click **Open browser** to approve the code in your browser. Treat both the QR code and the text code as private, and cancel if you didn't start the request.
 
-If a QR code expires, select **Get new code**. If VRChat asks you to wait, let the timer run out before retrying. You can keep using your home and incoming invites in the meantime.
+Use **Get new code** if a QR code expires. When VRChat rate-limits sign-in, wait until the timer runs out before trying again. Your homes and log-based incoming invites keep working in the meantime.
 
 ## Share avatar controls
 
 Run VRC Together on both PCs. Only the person wearing the avatar needs VRChat open.
 
-<img src="assets/avatar-controls.png" width="840" alt="Avatar controls with Glasses, Hoodie, and Headphones selected on the wheel and in the list">
+<img src="assets/avatar-controls.png" width="840" alt="Avatars tab showing the Action Menu wheel, Looks presets, and expression controls">
 
-1. In VRChat’s [Action Menu](https://docs.vrchat.com/docs/osc-overview), turn on **OSC → Enabled**. Open **Avatars** in VRC Together or **Avatar controls** from the tray.
-2. Pick switches on the wheel or in the list. **All toggles** selects the whole avatar. Inside a folder or search, it selects just those matches across all pages. For avatar switching, sign in to the same account you’re using in VRChat and choose what to share under **Friend access**.
-3. Select **Create invite** and send the code privately. It expires in five minutes. Your friend opens **Join a friend** and pastes the code. If you want to reconnect next time, have them check **Remember this friend** before they click **Join**.
-4. Compare the six digits on both screens. If they differ, cancel and send a fresh invite. If they match and your friend requested automatic reconnection, you can check **Remember this friend** too. Click **Allow control** to start.
+1. In VRChat's [Action Menu](https://docs.vrchat.com/docs/osc-overview), turn on **OSC → Enabled**. Open **Avatars** in VRC Together or from the tray menu.
+2. Open **Share my avatar** (or **+ Pair** when you already have someone linked) and select controls on the wheel or in the list. **All controls** grabs the whole avatar, or just the open folder or search matches. For avatar switching, sign in with the same VRChat account you're wearing and pick what to share under **Access**.
+3. Click **Create invite** and send the five-minute code to your friend. They open **Join a friend**, paste it in, and check **Remember** if they want automatic reconnect next time.
+4. Check that the six digits match on both screens. If they don't, cancel and make a new invite. If they match and your friend wants to keep the link, check **Remember** on your side too and click **Allow**.
 
-In **Expressions**, your friend can flip one switch or use **All on** and **All off**. Those buttons affect every page in the open folder or search results. **Stop** cancels the remaining changes.
+On the **Expressions** tab, your friend gets VRChat's Action Menu layout: toggles, radial dials, 2D puppets, hold buttons, and folders next to a searchable list. **All on** and **All off** apply across the open folder or search results, and **Stop** cancels any changes still going out.
+
+### Save looks and restore your outfit
+
+Above the list on **Expressions**, the **Looks** bar lets you save your current shared toggles and parameters as a named preset (up to 24 per avatar). Either of you can click a look chip to put that whole outfit on at once, or click the × button to remove it.
+
+When a friend connects, VRC Together also saves a starting snapshot of your controls. Click **Restore** at any time to put your avatar back the way it started.
 
 ### Choose which avatars your friend can use
 
-Turn on **Owned avatars** for all your uploads and purchases. You can share public avatars separately.
+Under **Access**, turn on **Owned avatars** to share your uploads and purchases. You can share public avatars on their own:
 
-1. Click the **Public avatars** label to open your list. Paste a VRChat avatar page link or an ID starting with `avtr_`, then click **Add**. If you’re wearing a public avatar, you can also choose **Add current avatar**.
-2. Turn on the **Public avatars** switch to share the list. **Let friend add avatars** is a separate permission. It starts off. If you’re already connected, click **Apply changes**.
-3. Your friend picks an avatar and clicks **Change Into Avatar** to switch. If you let them use **Add public avatar**, they can paste a link or ID too. Adding one leaves your current avatar on.
+1. Open your **Public avatars** list. Paste a VRChat avatar link or an `avtr_` ID and click **Add**, or click **Add current** if you're wearing a public avatar.
+2. Turn on **Public avatars** to share that list. **Let friend add avatars** is a separate switch and starts off.
+3. On the **Avatars** sub-tab, your friend picks an avatar and clicks **Wear** to switch. If you let them add public avatars, they can paste a link or ID too, and adding one won't switch your avatar right away.
 
-Only you can remove an avatar with the × beside its name. Use the copy button for its VRChat link. Edits to a shared list take effect right away and leave your VRChat favorites alone.
+Only the wearer can remove avatars from the list, and edits apply immediately without touching your VRChat favorites. Shared controls are tracked per avatar, so unlocking a Hat switch on one avatar won't unlock it on another.
 
-Toggle access follows the avatar. If two avatars have a Hat switch, sharing it on one doesn’t share it on the other.
+### Remember multiple friends and pair both ways
 
-The wheel groups [on/off parameters](https://docs.vrchat.com/docs/osc-avatar-parameters) by their OSC paths. VRC Together shares only switches it can read and write. It skips numeric controls such as sliders. OSC doesn’t include custom menu artwork or 3D previews. If you change avatars before creating an invite, select **Refresh avatar toggles**.
+Without **Remember**, a session lasts up to one hour. With **Remember** checked on both PCs, VRC Together keeps up to 6 friends saved per Windows account and runs up to 4 links at once in the tray, even when the window is closed. You can pair both ways with the same friend so you control each other's avatars, and switch between links using the pills at the top of **Avatars**.
 
-### Keep a friend connected
+Next time, open VRC Together on both PCs and start VRChat on the same account with OSC enabled. Your remembered links come back on their own.
 
-If either of you leaves **Remember this friend** off, access lasts up to one hour. Closing either Avatar controls window ends the session early.
+Your friend can still use the last list of [uploads and purchases](https://docs.vrchat.com/docs/vrchat-202542) you shared. Sign back in if you need to refresh that list or use public avatars.
 
-If you both opt in, VRC Together remembers one friend per Windows profile. Next time, run the app on both PCs and start VRChat on the same account with OSC enabled. The controls reopen automatically with the switches you picked for that avatar.
+Under **Access**, you'll also see two opt-in room switches: **Sync home** lets **Sync** on **Play** push your active home to that friend, and **Follow friend** opens their new world when they move. Both stay off until you turn them on.
 
-Your friend can still use the last list of [uploads and purchases](https://docs.vrchat.com/docs/vrchat-202542) you shared. Sign back in to refresh that list or use public avatars. If you let your friend add avatars, that permission carries over too.
-
-Choose **Pause** in the window or **End avatar session** in the tray. To change what your friend can do while you’re paused, choose **Edit access**, then **Save changes**. Control resumes when you reconnect, reopen the window or start VRChat again.
-
-To remove the link from this PC, choose **Forget friend** and confirm. You’ll need a new invite to pair again.
+Click **Pause** in the top bar (or **Pause avatar links** in the tray) to pause active sharing for a bit, or click **Forget** to remove a saved link from this PC.
 
 ## Move from the earlier helpers
 
-Quit the earlier helpers so they don’t open the same link twice. In **Settings**, choose **Import file** and select a helper’s `config.json`. The importer adds any saved friend, home, and supported preferences it finds. It ignores executable paths, saved database locations, and pending Steam changes.
+Close the old helper scripts before switching over so both tools don't open the same link twice. Under **Settings**, click **Import file** and select an old `config.json`. It imports your saved friend, home, and supported switches while ignoring executable paths, database paths, and pending Steam edits.
 
-Older single-friend `settings.json` files migrate automatically into your party list on startup. Check the saved link and the incoming invite switch before you start VRChat.
+Older single-friend and single-home `settings.json` files migrate on startup. Check your saved home and incoming invite switch before you launch VRChat.
 
 ## Change where Steam starts VRChat
 
 1. Save a home and sign in to Steam on this PC.
-2. In **Settings**, select **Use shared home** and confirm the change.
-3. Leave VRC Together running. The app waits while VRChat or another Steam game is open. You can select **Cancel change** while it waits.
+2. In **Settings**, click **Use shared home** and confirm.
+3. Leave VRC Together running. It waits until VRChat and any other Steam games close, and you can click **Cancel change** while it waits.
 
-VRC Together replaces the VRChat link in the launch options and leaves unrelated flags in place. If Steam is open, it asks Steam to shut down before writing and starts it again afterward.
+VRC Together only replaces the VRChat link in your launch options and leaves other flags alone. If Steam is open, it asks Steam to close before writing `localconfig.vdf` and starts Steam back up afterward.
 
-To undo this, open VRChat’s properties in Steam and remove the `vrchat://` link from **Launch Options**. Removing a home in VRC Together leaves Steam’s options alone. The first edit also saves `localconfig.vdf.vrctogether.bak` beside the active account’s `localconfig.vdf`. A full restore can overwrite unrelated settings you’ve changed since then.
+To remove the Steam launch option, open VRChat's properties in Steam and take the `vrchat://` link out of **Launch Options**. Deleting a home in VRC Together won't touch Steam. On the first edit, the app also saves `localconfig.vdf.vrctogether.bak` next to your account's `localconfig.vdf`; restoring that whole file can overwrite other Steam changes you made after.
 
 ## Troubleshooting
 
 | What you see | What to check |
 | --- | --- |
-| Waiting for VRChat | Launch VRChat on this PC and join an instance. |
-| Invite party is unavailable | Check that you’re signed in, in a world, and have at least one active friend who isn’t already in your room. |
+| Waiting for VRChat | Launch VRChat on this PC and join an instance, or click **Open home** to start VRChat into your active home. |
+| Invite party is unavailable | Check that you're signed in, in a world, and have at least one active friend who isn't already in your room. |
 | Some party members skipped or failed | Members already in your instance are skipped automatically. On auto-invite, offline friends are skipped too. If VRChat rejects one user (for example, invites disabled or unfriended), VRC Together logs that member as Failed and continues through the rest of the party. |
 | No redirect or incoming invite | Check that the sender is checked on your party board, **Open party invites** is on, and VRChat is writing a new `output_log_*.txt` file. VRChat may still ask you to confirm a move. |
-| Steam change still pending | Check that you’re using the same Steam account and that all Steam games have closed. |
+| Steam change still pending | Check that you're using the same Steam account and that all Steam games have closed. |
 | Updates require a signed release | A local build has no update feed. Use a signed release build for automatic updates. |
 
-If VRC Together reports a damaged settings file, select **Repair**. The app keeps the unreadable file as a backup and restores the last working settings it has in memory. If the app started with a damaged file, it uses defaults.
+If VRC Together says your settings file is damaged, click **Repair**. The app moves the bad file aside as a backup and writes back the last working settings from memory (or defaults if it couldn't read the file on startup).
 
-Quit VRC Together before changing its files. See [Privacy](privacy.md) for the settings folder.
+Quit VRC Together before changing its files by hand. See [Privacy](privacy.md) for the settings folder.
