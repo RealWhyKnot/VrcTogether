@@ -6,6 +6,7 @@ const partyUi = (() => {
   let pickerTimer = null;
   let highlighted = -1;
   let filteredContacts = [];
+  const pendingContacts = new Set();
 
   const statusText = {
     here: "Here",
@@ -53,17 +54,22 @@ const partyUi = (() => {
     const members = s.party || [];
     const hasFriends = members.length > 0;
     const activeCount = s.activeCount || 0;
-    text("partyCount", hasFriends ? `${activeCount}/${members.length}` : "");
     visible("partyEmpty", !hasFriends);
+    visible("partyHead", hasFriends);
+    byId("partyHeading").title = `${activeCount} of ${members.length} selected`;
     visible("partyList", hasFriends);
-    visible("partySwitches", hasFriends);
-    visible("autoAcceptRow", Boolean(s.account));
+    visible("partySwitches", hasFriends && Boolean(s.canAuto || s.autoInvite));
 
-    visible("invitePartyBtn", hasFriends && !s.sending);
+    visible("invitePartyBtn", hasFriends && Boolean(s.account && s.world) && !s.sending);
     visible("cancelInviteBtn", Boolean(s.sending));
     if (hasFriends && !s.sending) {
       const label = activeCount === 1 ? "Invite now" : "Invite party";
       control("invitePartyBtn", label, !s.canInvite);
+      let hint = "";
+      if (!s.account) hint = "Sign in to send invites";
+      else if (!s.world) hint = "Join a world first";
+      else if (!activeCount) hint = "Check a friend to invite";
+      byId("invitePartyBtn").title = s.canInvite ? "" : hint;
     } else if (s.sending && s.inviteProgress) {
       text("cancelInviteBtn", `Cancel (${s.inviteProgress.current}/${s.inviteProgress.total})`);
     } else if (s.sending) {
@@ -71,152 +77,161 @@ const partyUi = (() => {
     }
 
     const list = byId("partyList");
-    const existing = new Map([...list.children].map(el => [el.dataset.id, el]));
-    const keep = new Set();
-
-    for (const member of members) {
-      keep.add(member.id);
-      let row = existing.get(member.id);
-      if (!row) {
-        row = element("div", "roster-row");
-        row.dataset.id = member.id;
-        const check = element("input");
-        check.type = "checkbox";
-        check.addEventListener("change", () => {
-          send({ kind: "toggleFriend", id: member.id, active: check.checked }).catch(() => {});
-        });
-        const info = element("div", "roster-info");
-        const nameEl = element("span", "roster-name clip");
-        const stateEl = element("span", "roster-state");
-        info.append(nameEl, stateEl);
-        const actions = element("div", "roster-actions");
-        const actBtn = element("button", "sm");
-        actBtn.type = "button";
-        const editBtn = element("button", "ghost icon-btn sm");
-        editBtn.type = "button";
-        labelButton(editBtn, "Edit friend");
-        editBtn.append(glyph("edit"));
-        editBtn.addEventListener("click", () => openEdit(member.id));
-        actions.append(actBtn, editBtn);
-        row.append(check, info, actions);
-        list.append(row);
-      }
-
+    reconcileRows(list, members, member => member.id, member => {
+      const row = element("div", "roster-row");
+      const check = element("input");
+      check.type = "checkbox";
+      check.id = "party-" + member.id;
+      check.addEventListener("change", () => {
+        send({ kind: "toggleFriend", id: member.id, active: check.checked });
+      });
+      const info = element("div", "roster-info");
+      const name = element("button", "roster-name name-action");
+      name.type = "button";
+      name.setAttribute("aria-haspopup", "dialog");
+      name.append(element("span", "clip"));
+      name.addEventListener("click", () => openEdit(member.id));
+      info.append(name, element("span", "roster-state"));
+      const actions = element("div", "roster-actions");
+      const invite = element("button", "sm", "Invite");
+      invite.type = "button";
+      invite.addEventListener("click", () => send({ kind: "invite", id: member.id }));
+      const join = element("button", "sm");
+      join.type = "button";
+      actions.append(invite, join);
+      row.append(check, info, actions);
+      return row;
+    }, (row, member) => {
       const [check, info, actions] = row.children;
-      const [nameEl, stateEl] = info.children;
-      const [actBtn] = actions.children;
+      const [name, status] = info.children;
+      const [invite, join] = actions.children;
       check.checked = Boolean(member.active);
       check.setAttribute("aria-label", `Include ${member.name}`);
-      if (nameEl.textContent !== member.name) {
-        nameEl.textContent = member.name;
-        nameEl.title = member.name;
-      }
+      if (name.firstElementChild.textContent !== member.name) name.firstElementChild.textContent = member.name;
+      labelButton(name, `Edit ${member.name}`);
       const label = statusText[member.status] || "";
-      stateEl.textContent = label;
-      stateEl.className = "roster-state" + (statusClass[member.status] ? " " + statusClass[member.status] : "");
-
-      if (member.canInvite) {
-        actBtn.hidden = false;
-        actBtn.disabled = false;
-        actBtn.textContent = "Invite";
-        actBtn.onclick = () => send({ kind: "invite", id: member.id }).catch(() => {});
-      } else if (member.joinLink) {
-        actBtn.hidden = false;
-        actBtn.disabled = Boolean(s.opening);
-        actBtn.textContent = "Join";
-        actBtn.onclick = () => send({ kind: "openInstance", link: member.joinLink }).catch(() => {});
-      } else if (member.canAsk) {
-        actBtn.hidden = false;
-        actBtn.disabled = false;
-        actBtn.textContent = "Ask";
-        actBtn.title = "Request invite";
-        actBtn.onclick = () => send({ kind: "requestInvite", id: member.id }).catch(() => {});
-      } else if (member.asked) {
-        actBtn.hidden = false;
-        actBtn.disabled = true;
-        actBtn.textContent = "Asked";
-        actBtn.onclick = null;
-      } else {
-        actBtn.hidden = true;
-        actBtn.onclick = null;
-      }
-    }
-
-    for (const [id, el] of existing) {
-      if (!keep.has(id)) el.remove();
-    }
+      status.hidden = member.status === "inWorld" && Boolean(member.canInvite || member.joinLink || member.canAsk);
+      info.title = [member.name, label].filter(Boolean).join(" · ");
+      if (status.textContent !== label) status.textContent = label;
+      status.className = "roster-state" + (statusClass[member.status] ? " " + statusClass[member.status] : "");
+      invite.hidden = !member.canInvite || (s.canInvite && activeCount === 1 && member.active);
+      invite.setAttribute("aria-label", `Invite ${member.name}`);
+      join.hidden = !(member.joinLink || member.canAsk || member.asked);
+      const direct = Boolean(member.joinLink);
+      const title = direct ? "Join" : member.canAsk ? "Ask" : "Asked";
+      if (join.textContent !== title) join.textContent = title;
+      labelButton(join, direct ? `Join ${member.name}` : member.canAsk ? `Request an invite from ${member.name}` : "Invite requested");
+      join.disabled = direct ? Boolean(s.opening) : !member.canAsk;
+      join.onclick = () => send(direct ? { kind: "openInstance", link: member.joinLink } : { kind: "requestInvite", id: member.id });
+    });
 
     const swAuto = byId("swAutoInvite");
     swAuto.checked = Boolean(s.autoInvite);
     swAuto.disabled = !s.canAuto && !s.autoInvite;
+    swAuto.closest("label").title = swAuto.disabled ? "Sign in, start VRChat and check a friend" : "Until VRChat closes";
     byId("swOpenInvites").checked = Boolean(s.settings.openInvites);
     byId("swAutoAccept").checked = Boolean(s.settings.autoAcceptRequests);
+  }
+
+  function highlight(index, scroll = false) {
+    const list = byId("directoryList");
+    const input = byId("friendSearch");
+    list.querySelector(".current")?.classList.remove("current");
+    const row = list.children[index];
+    highlighted = row ? index : -1;
+    if (row) {
+      row.classList.add("current");
+      input.setAttribute("aria-activedescendant", row.id);
+      list.setAttribute("aria-activedescendant", row.id);
+      if (scroll) row.scrollIntoView({ block: "nearest" });
+    } else {
+      input.removeAttribute("aria-activedescendant");
+      list.removeAttribute("aria-activedescendant");
+    }
   }
 
   function renderPicker(s) {
     if (!byId("friendDialog").open || manualMode) return;
     const saved = new Set((s.settings?.friends || []).map(f => f.id));
-    const query = byId("friendSearch").value.trim().toLowerCase();
+    const search = byId("friendSearch");
+    const query = search.value.trim().toLowerCase();
     const list = byId("directoryList");
+    const selected = filteredContacts[highlighted]?.id;
 
     visible("pickerSignInBtn", !s.account);
+    search.disabled = !s.account;
     byId("refreshFriendsBtn").disabled = !s.account || Boolean(s.directoryBusy);
     text("pickerError", s.directoryError || "");
+    const loading = s.directoryBusy && !s.directoryLoaded;
+    filteredContacts = !s.account || loading ? [] : (s.directory || []).filter(c => !query || c.name.toLowerCase().includes(query));
+    const found = filteredContacts.length > 0;
+    let status = "";
+    if (!s.account) status = s.directoryError ? "" : "Sign in to search friends.";
+    else if (loading) status = "Loading friends…";
+    else if (!found && !s.directoryError) status = query ? "No matching friends." : "No friends found.";
+    else if (saved.size >= 24) status = "Party full. Remove a friend to add another.";
+    text("pickerStatus", status);
+    visible("pickerStatus", Boolean(status));
+    text("friendDlgTitle", saved.size ? `Add friends (${saved.size}/24)` : "Add friends");
+    search.setAttribute("aria-expanded", String(found));
+    list.setAttribute("aria-busy", String(Boolean(s.directoryBusy)));
 
-    if (!s.account) {
-      list.replaceChildren();
-      const empty = element("div", "picker-row", "Sign in to search your VRChat friends, or add by link.");
-      list.append(empty);
-      filteredContacts = [];
-      return;
-    }
-    if (s.directoryBusy && !s.directoryLoaded) {
-      list.replaceChildren(element("div", "picker-row", "Loading friends…"));
-      filteredContacts = [];
-      return;
-    }
-
-    filteredContacts = (s.directory || []).filter(c => !query || c.name.toLowerCase().includes(query));
-    if (!filteredContacts.length) {
-      list.replaceChildren(element("div", "picker-row", query ? "No matching friends." : "No friends found."));
-      highlighted = -1;
-      return;
-    }
-    if (highlighted >= filteredContacts.length) highlighted = filteredContacts.length - 1;
-
-    const nodes = filteredContacts.map((contact, idx) => {
+    reconcileRows(list, filteredContacts, contact => contact.id, contact => {
       const row = element("div", "picker-row");
-      row.id = `dir-opt-${idx}`;
+      row.id = "contact-" + contact.id;
       row.setAttribute("role", "option");
-      row.setAttribute("aria-selected", String(idx === highlighted));
-      const left = element("div", "roster-info");
-      left.append(
-        element("span", "clip", contact.name),
-        element("span", "roster-state" + (contact.presence === "inWorld" ? " in-world" : ""),
-          contact.presence === "inWorld" ? "In VRChat" : contact.presence === "web" ? "Online" : "Offline")
-      );
-      const added = saved.has(contact.id);
-      const btn = element("button", added ? "sm" : "primary sm", added ? "Added" : "Add");
-      btn.type = "button";
-      btn.addEventListener("click", () => togglePickerContact(contact, added));
-      row.append(left, btn);
+      const info = element("div", "roster-info");
+      info.append(element("span", "clip"), element("span", "roster-state"));
+      const action = element("span", "picker-action");
+      action.append(glyph("plus"), element("span"));
+      row.append(info, action);
+      row.addEventListener("click", () => {
+        const index = filteredContacts.findIndex(c => c.id === contact.id);
+        if (index < 0) return;
+        highlight(index);
+        search.focus({ preventScroll: true });
+        togglePickerContact(filteredContacts[index]);
+      });
       return row;
+    }, (row, contact) => {
+      const [info, action] = row.children;
+      const [name, presence] = info.children;
+      const added = saved.has(contact.id);
+      if (name.textContent !== contact.name) name.textContent = name.title = contact.name;
+      const value = contact.presence === "inWorld" ? "In VRChat" : contact.presence === "web" ? "Online" : "Offline";
+      if (presence.textContent !== value) {
+        presence.textContent = value;
+        presence.classList.toggle("in-world", contact.presence === "inWorld");
+      }
+      row.setAttribute("aria-disabled", String(!added && saved.size >= 24));
+      if (row.getAttribute("aria-selected") === String(added)) return;
+      row.setAttribute("aria-selected", String(added));
+      row.title = added ? "Remove from party" : "Add to party";
+      action.querySelector("use").setAttribute("href", added ? "#glyph-check" : "#glyph-plus");
+      action.lastElementChild.textContent = added ? "Added" : "Add";
     });
-    if (highlighted >= 0 && highlighted < filteredContacts.length) {
-      list.setAttribute("aria-activedescendant", `dir-opt-${highlighted}`);
-    } else {
-      list.removeAttribute("aria-activedescendant");
-    }
-    list.replaceChildren(...nodes);
+    highlight(selected ? filteredContacts.findIndex(c => c.id === selected) : -1);
   }
 
-  async function togglePickerContact(contact, added) {
-    if (added) {
-      const ok = await confirmAction(`Remove ${contact.name}?`, "They stay on your VRChat friends list.", "Remove");
-      if (!ok) return;
-      await send({ kind: "removeFriend", id: contact.id });
-    } else {
-      await send({ kind: "addFriend", profile: contact.id, name: contact.name });
+  async function togglePickerContact(contact) {
+    if (!contact || pendingContacts.has(contact.id)) return;
+    const dialog = byId("friendDialog");
+    const session = dialog.session;
+    const saved = state.settings?.friends || [];
+    const added = saved.some(f => f.id === contact.id);
+    if (!added && saved.length >= 24) return;
+    pendingContacts.add(contact.id);
+    try {
+      if (added && !await confirmAction(`Remove ${contact.name}?`, "They stay on your VRChat friends list.", "Remove")) return;
+      if (!dialog.open || dialog.session !== session) return;
+      const action = added
+        ? { kind: "removeFriend", id: contact.id }
+        : { kind: "addFriend", profile: contact.id, name: contact.name };
+      await send(action, msg => {
+        if (dialog.open && dialog.session === session) text("pickerError", msg);
+      });
+    } finally {
+      pendingContacts.delete(contact.id);
     }
   }
 
@@ -299,50 +314,46 @@ const partyUi = (() => {
     byId("friendSearch").addEventListener("input", () => {
       highlighted = -1;
       renderPicker(state);
+      byId("directoryList").scrollTop = 0;
     });
     byId("friendSearch").addEventListener("keydown", e => {
-      if (e.key === "ArrowDown" && filteredContacts.length) {
+      if (e.isComposing) return;
+      const count = filteredContacts.length;
+      if (count && (e.key === "ArrowDown" || e.key === "ArrowUp")) {
         e.preventDefault();
-        highlighted = (highlighted + 1) % filteredContacts.length;
-        renderPicker(state);
-      } else if (e.key === "ArrowUp" && filteredContacts.length) {
+        const next = e.key === "ArrowDown" ? (highlighted + 1) % count : highlighted > 0 ? highlighted - 1 : count - 1;
+        highlight(next, true);
+      } else if (count && (e.key === "Enter" || (e.key === " " && highlighted >= 0))) {
         e.preventDefault();
-        highlighted = (highlighted - 1 + filteredContacts.length) % filteredContacts.length;
-        renderPicker(state);
-      } else if (e.key === "Enter" && filteredContacts.length) {
-        e.preventDefault();
-        const pick = highlighted >= 0 ? filteredContacts[highlighted] : filteredContacts.length === 1 ? filteredContacts[0] : null;
-        if (pick) {
-          const added = (state.settings?.friends || []).some(f => f.id === pick.id);
-          togglePickerContact(pick, added);
-        }
+        if (!e.repeat) togglePickerContact(filteredContacts[highlighted] || (count === 1 ? filteredContacts[0] : null));
       } else if (e.key === "Escape" && byId("friendSearch").value) {
         e.preventDefault();
         e.stopPropagation();
         byId("friendSearch").value = "";
+        highlighted = -1;
         renderPicker(state);
+        byId("directoryList").scrollTop = 0;
       }
     });
-    byId("friendForm").addEventListener("submit", async e => {
-      e.preventDefault();
+    formAction(byId("friendForm"), "friendFormError", fail => {
       const profile = byId("friendProfile").value.trim();
       const name = byId("friendName").value.trim();
       const action = editingId
         ? { kind: "editFriend", current: editingId, profile, name }
         : { kind: "addFriend", profile, name };
-      const ok = await send(action, null, msg => text("friendFormError", msg));
-      if (ok) closeDialog("friendDialog");
+      return send(action, msg => fail(msg, byId("friendProfile")));
     });
     click("friendRemoveBtn", async () => {
       if (!editingId) return;
       const friend = (state.settings?.friends || []).find(f => f.id === editingId);
       const ok = await confirmAction(`Remove ${friend?.name || "friend"}?`, "They stay on your VRChat friends list.", "Remove");
       if (!ok) return;
-      if (await send({ kind: "removeFriend", id: editingId }, null, msg => text("friendFormError", msg))) {
+      if (await send({ kind: "removeFriend", id: editingId }, msg => text("friendFormError", msg))) {
         closeDialog("friendDialog");
       }
     });
     byId("friendDialog").addEventListener("close", () => {
+      if (byId("friendDialog").open || byId("friendDialog").suspended) return;
       byId("friendDialog").returnValue = "";
       stopPickerRefresh();
     });

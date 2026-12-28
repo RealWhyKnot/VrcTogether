@@ -8,8 +8,8 @@
       {
         "label": "main",
         "title": "VRC Together",
-        "width": 960,
-        "height": 640,
+        "width": 780,
+        "height": 560,
         "minWidth": 520,
         "minHeight": 480,
         "center": true,

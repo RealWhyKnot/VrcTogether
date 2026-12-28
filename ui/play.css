@@ -1,0 +1,142 @@
+.play-content, .start-view {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  max-width: 840px;
+  margin-inline: auto;
+  padding: 8px var(--gutter) 16px;
+}
+.play-grid, #partySection {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.play-grid { flex: 1; min-height: 0; }
+#partySection { flex: 1; min-height: 144px; }
+#partySection:has(#partyEmpty:not([hidden])) { min-height: auto; flex: none; }
+#homesSection:not([hidden]) + #partySection { border-top: 1px solid var(--rule); }
+#homesSection { flex: none; }
+.location-row, .home-row, .home-tools, .roster-row, .roster-info {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+.location-row { min-height: 52px; }
+.location-row > svg { --symbol: 20px; color: var(--muted); }
+#worldName { font-size: var(--title); font-weight: 700; letter-spacing: 0; }
+#worldBar:not([hidden]) + .play-grid #homesSection { border-top: 1px solid var(--rule); }
+#worldBar button { margin-left: auto; flex: none; }
+#roomInfo { flex: none; }
+.name-action {
+  min-width: 0;
+  min-height: var(--compact);
+  padding: 0;
+  border: 0;
+  font-weight: 700;
+  background: transparent;
+  justify-content: flex-start;
+}
+.name-action svg { color: var(--muted); --symbol: 16px; }
+.name-action[aria-expanded="true"] svg { transform: rotate(180deg); }
+#openHomeBtn { margin-left: auto; flex: none; }
+.location-row button.icon-btn svg { --symbol: 18px; }
+.location-row button[data-copied] { color: var(--ok); border-color: transparent; background: transparent; }
+
+#savedHomes { padding: 0 0 12px 32px; }
+.home-row { min-height: var(--row); }
+.home-row-name { flex: 1; font-weight: 600; }
+.home-tools { flex-wrap: wrap; gap: 4px; padding-top: 4px; }
+.home-tools > :first-child { margin-left: -12px; color: var(--primary); }
+#syncHomeBtn { margin-left: auto; }
+
+#partyHead {
+  justify-content: flex-start;
+  gap: 16px;
+  padding-block: 12px 8px;
+}
+#partyHead h2 { font-size: var(--title); }
+#invitePartyBtn, #cancelInviteBtn { margin-left: auto; }
+
+#partyList {
+  padding-block: 4px;
+  flex: 1 1 auto;
+  min-height: 56px;
+  overflow-y: auto;
+}
+.roster-row { min-height: 44px; gap: 12px; padding-block: 4px; border-radius: var(--radius); }
+.roster-row + .roster-row { border-top: 1px solid var(--rule); border-radius: 0; }
+.roster-info { flex: 1; gap: 10px; }
+@media (min-width: 620px) {
+  .roster-row { display: grid; grid-template-columns: auto minmax(0, 1fr) 124px; }
+  .roster-row .roster-info { display: grid; grid-template-columns: minmax(0, 1fr) 24%; }
+  .roster-row .roster-name { justify-self: start; }
+  .roster-row .roster-name:has(+ :is([hidden], :empty)) { grid-column: 1 / -1; }
+  .roster-row .roster-actions { justify-content: flex-end; }
+}
+.roster-name { font-weight: 650; min-width: 40px; max-width: 100%; min-height: var(--compact); }
+.roster-name:focus-visible { outline-offset: -2px; }
+.roster-state { flex: none; }
+.roster-state.here { color: var(--ok); }
+.roster-state.failed { color: var(--error-text); }
+.roster-state.sending, .roster-state.invited { color: var(--primary); }
+.roster-actions .sm:not(.icon-btn) { padding-inline: 10px; min-width: 56px; }
+#partySwitches { min-height: 52px; padding-top: 12px; border-top: 1px solid var(--rule); }
+#partySwitches, .play-grid #partyHead { flex: none; }
+
+.start-view { justify-content: center; }
+.start-actions, .play-grid:not(:has(#partyHead:not([hidden]), #activeHomeCard:not([hidden]))) {
+  width: min(100%, 240px);
+  margin: auto;
+  flex: none;
+}
+.start-action {
+  display: flex;
+  width: 100%;
+  justify-content: flex-start;
+  background: transparent;
+  padding: 0;
+  gap: 12px;
+  border: 0;
+  min-height: var(--control);
+  font-weight: 650;
+}
+.start-action > svg { --symbol: 20px; color: var(--muted); }
+.start-action > svg:last-child { margin-left: auto; --symbol: 16px; }
+.start-actions .start-action + .start-action { margin-top: 16px; }
+.play-grid:has(#homesEmpty:not([hidden])) #homesSection, .play-grid:has(#partyEmpty:not([hidden])) #partyEmpty { padding-block: 16px; }
+.start-actions .start-action, .play-grid:has(#partyEmpty:not([hidden])) .start-action { color: var(--text); }
+.start-actions .start-action, .play-grid:not(:has(#partyHead:not([hidden]), #activeHomeCard:not([hidden]))) .start-action {
+  min-height: var(--control);
+  font-size: var(--title);
+  padding-inline: 12px;
+}
+.start-actions .start-action > svg:first-child,
+.play-grid:not(:has(#partyHead:not([hidden]), #activeHomeCard:not([hidden]))) .start-action > svg:first-child {
+  --symbol: 24px;
+  color: var(--primary);
+}
+.picker-row .roster-info { flex-direction: column; align-items: flex-start; gap: 0; }
+.picker-row .roster-info > :first-child { font-weight: 650; }
+@media (hover: hover) {
+  .roster-row:hover, .start-action:enabled:hover { background: var(--surface); }
+  .name-action:enabled:hover { color: var(--primary); background: transparent; }
+  .start-action:enabled:hover > svg { color: var(--primary); }
+}
+@media (max-width: 520px) {
+  .roster-row, .location-row { gap: 8px; }
+  .roster-actions .sm:not(.icon-btn) { min-width: 0; padding-inline: 8px; }
+  .roster-row .roster-info { gap: 8px; }
+  .roster-name { max-width: 100%; }
+  #savedHomes { padding-left: 0; }
+}
+@media (max-width: 360px) {
+  .location-row > svg { display: none; }
+  #roomInfo { display: none; }
+  .roster-row { flex-wrap: wrap; }
+  .roster-row .roster-info { min-width: 96px; }
+  .roster-row .roster-actions { margin-left: auto; }
+  .roster-row .roster-info { flex-direction: column; align-items: flex-start; gap: 0; }
+}

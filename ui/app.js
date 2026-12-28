@@ -3,13 +3,14 @@
 let state = { settings: { partyEnabled: true, homeEnabled: true, avatarsEnabled: true, friends: [], homes: [] } };
 let currentView = "play";
 let stateSeq = 0;
-const busy = new Set();
+let dispatchQueue = Promise.resolve();
 let confirmResolve = null;
+let lastNotice = null;
 
 function control(id, label, disabled) {
   const el = byId(id);
   if (!el) return;
-  if (label !== undefined) el.textContent = label;
+  if (label !== undefined && el.textContent !== label) el.textContent = label;
   el.disabled = Boolean(disabled);
 }
 
@@ -24,18 +25,30 @@ function showFeedback(message, isError = false) {
   bar.hidden = false;
 }
 
-function confirmAction(title, body, okLabel = "Confirm") {
-  if (confirmResolve) {
-    confirmResolve(false);
-    confirmResolve = null;
+function confirmAction(title, body, okLabel = "Confirm", destructive = true) {
+  if (confirmResolve) return Promise.resolve(false);
+  const parent = document.querySelector("dialog[open]");
+  const trigger = document.activeElement;
+  if (parent) {
+    parent.suspended = true;
+    parent.close();
   }
   text("confirmTitle", title);
   text("confirmBody", body);
   text("confirmOk", okLabel);
+  byId("confirmOk").className = destructive ? "danger" : "primary";
   showDialog("confirmDialog");
   byId("confirmCancel").focus();
   return new Promise(resolve => {
-    confirmResolve = resolve;
+    confirmResolve = accepted => {
+      confirmResolve = null;
+      if (parent?.suspended) {
+        parent.suspended = false;
+        parent.showModal();
+        trigger?.focus({ preventScroll: true });
+      }
+      resolve(accepted);
+    };
   });
 }
 
@@ -51,6 +64,7 @@ function setView(name) {
   visible("viewPlay", target === "play");
   visible("viewAvatars", target === "avatars");
   visible("viewSettings", target === "settings");
+  renderAccount(state);
 
   byId("navPlay").setAttribute("aria-current", target === "play" ? "page" : "false");
   byId("navAvatars").setAttribute("aria-current", target === "avatars" ? "page" : "false");
@@ -61,33 +75,43 @@ function setView(name) {
   }
 }
 
-async function send(action, busyKey = null, onError = null) {
-  if (busyKey) busy.add(busyKey);
+function send(action, onError) {
+  const run = () => dispatchAction(action, onError);
+  dispatchQueue = dispatchQueue.then(run, run);
+  return dispatchQueue;
+}
+
+async function dispatchAction(action, onError) {
   const seq = stateSeq;
+  if (!window.__TAURI__?.core?.invoke) {
+    onError?.("Open VRC Together to continue.");
+    return false;
+  }
   try {
-    if (!window.__TAURI__?.core?.invoke) return true;
     const next = await window.__TAURI__.core.invoke("dispatch", { action });
-    if (busyKey) busy.delete(busyKey);
     if (next && stateSeq === seq) render(next);
-    else if (busyKey) renderLogin(state);
     return true;
   } catch (err) {
-    if (busyKey) busy.delete(busyKey);
     const msg = typeof err === "string" ? err : "Something went wrong.";
+    if (action.kind === "switch" || action.kind === "toggleFriend") render(state);
     if (onError) onError(msg);
     else showFeedback(msg, true);
-    if (busyKey) renderLogin(state);
     return false;
   }
 }
 
+function renderAccount(s) {
+  const showSignOut = Boolean(s.account && currentView === "settings");
+  visible("railAccount", !s.account);
+  visible("settingsAccountName", showSignOut);
+  text("settingsAccountName", s.account || "");
+  visible("settingsSignOutBtn", showSignOut);
+  byId("settingsSignOutBtn").disabled = Boolean(s.signingOut);
+  byId("navSettings").title = s.account ? `Settings · ${s.account}` : "Settings";
+}
+
 function renderSettings(s) {
   const cfg = s.settings || {};
-  text("settingsAccountName", s.account || "Not signed in");
-  visible("settingsSignInBtn", !s.account);
-  visible("settingsSignOutBtn", Boolean(s.account));
-  byId("settingsSignOutBtn").disabled = Boolean(s.signingOut);
-
   byId("swFeatParty").checked = Boolean(cfg.partyEnabled);
   byId("swFeatHomes").checked = Boolean(cfg.homeEnabled);
   byId("swFeatAvatars").checked = Boolean(cfg.avatarsEnabled);
@@ -95,62 +119,65 @@ function renderSettings(s) {
   byId("swStartup").checked = Boolean(s.startup);
   byId("swShowLaunch").checked = Boolean(cfg.showOnLaunch);
 
-  visible("steamRow", Boolean(cfg.homeEnabled));
+  const home = Boolean(cfg.homeEnabled && cfg.home);
+  visible("playSettings", Boolean(cfg.partyEnabled || home));
+  visible("openInvitesRow", Boolean(cfg.partyEnabled));
+  visible("autoAcceptRow", Boolean(cfg.partyEnabled && s.account));
+  visible("homeSwitches", home);
+  visible("steamRow", home);
   const pendingSteam = Boolean(cfg.pendingSteamUser);
-  text("steamStatus", s.steamMessage?.text || (pendingSteam ? "Waiting for Steam to close…" : "Steam launch option"));
+  text("steamStatus", s.steamMessage?.text || (pendingSteam ? "Waiting for Steam to close…" : "Steam launch"));
+  byId("steamRow").classList.toggle("error", Boolean(s.steamMessage?.error));
   visible("steamQueueBtn", !pendingSteam);
   visible("steamCancelBtn", pendingSteam);
   byId("steamQueueBtn").disabled = Boolean(!cfg.home || s.steamBusy);
+  byId("steamQueueBtn").title = cfg.home
+    ? "Start VRChat in your active home when launching from Steam"
+    : "Save a home first";
 
   const upd = s.update || {};
-  text("appVersion", upd.current ? `v${upd.current}` : "");
+  visible("updatesGroup", Boolean(upd.available || upd.ready));
+  byId("brand").title = [upd.version ? `VRC Together ${upd.version}` : "VRC Together", s.running ? "VRChat open" : "VRChat closed"].join(" · ");
   byId("swAutoUpdate").checked = Boolean(cfg.autoUpdates);
-  byId("autoUpdateRow").title = upd.checked || "Checks every 15 minutes";
-  visible("autoUpdateRow", Boolean(upd.configured));
-  visible("checkUpdateBtn", Boolean(upd.configured) && !upd.ready);
+  visible("autoUpdateRow", Boolean(upd.available));
+  visible("checkUpdateBtn", Boolean(upd.available) && !upd.ready);
   visible("installUpdateBtn", Boolean(upd.ready));
   visible("updateDot", Boolean(upd.ready));
-  if (upd.ready) {
-    text("updateStatus", `Version ${upd.ready} ready`);
-    byId("installUpdateBtn").disabled = Boolean(s.running || s.steamBusy);
-  } else if (upd.checking) {
-    text("updateStatus", "Checking for updates…");
-    byId("checkUpdateBtn").disabled = true;
-  } else {
-    text("updateStatus", upd.error || (upd.configured ? "Up to date" : "Updates disabled in local build"));
-    byId("checkUpdateBtn").disabled = !upd.configured;
-  }
+  byId("checkUpdateBtn").disabled = Boolean(upd.busy || !upd.available);
+  const blocked = Boolean(s.running || s.steamBusy);
+  byId("installUpdateBtn").disabled = blocked;
+  byId("installUpdateBtn").title = blocked ? "Close VRChat and finish Steam changes first" : "";
+  let message = upd.message || "";
+  if (upd.ready) message = `Version ${upd.ready} ready`;
+  else if (upd.busy) message = "Checking for updates…";
+  text("updateStatus", message);
 }
 
 function render(next) {
-  const previous = state;
   state = next;
   const cfg = next.settings || {};
 
   visible("navPlay", Boolean(cfg.partyEnabled || cfg.homeEnabled));
   visible("navAvatars", Boolean(cfg.avatarsEnabled));
   const bothPlayOff = !cfg.partyEnabled && !cfg.homeEnabled;
-  visible("playGrid", !bothPlayOff);
-  visible("allDisabledBox", bothPlayOff);
-  byId("playGrid").dataset.single = String(Boolean(cfg.partyEnabled) !== Boolean(cfg.homeEnabled));
-
-  text("railAccountText", next.account || "Sign in");
-  const vrcDot = byId("vrcDot");
-  vrcDot.classList.toggle("on", Boolean(next.running));
-  text("vrcStatus", next.running ? "VRChat open" : "VRChat closed");
+  renderAccount(next);
 
   visible("configBanner", Boolean(next.configError));
   text("configError", next.configError || "");
   visible("repairBtn", Boolean(next.canRepair));
 
-  if (next.feedback?.text) showFeedback(next.feedback.text, next.feedback.error);
+  const notice = next.feedback;
+  if (notice?.text !== lastNotice?.text || notice?.error !== lastNotice?.error) {
+    showFeedback(notice?.text, notice?.error);
+    lastNotice = notice;
+  }
 
   homesUi.renderWorldBar(next);
   partyUi.renderRoster(next);
   partyUi.renderPicker(next);
   homesUi.renderHomes(next, avatarsUi.context());
   renderSettings(next);
-  renderLogin(next, previous);
+  renderLogin(next);
 
   if (currentView === "play" && bothPlayOff) setView(cfg.avatarsEnabled ? "avatars" : "settings");
   if (currentView === "avatars" && !cfg.avatarsEnabled) setView(bothPlayOff ? "settings" : "play");
@@ -159,12 +186,8 @@ function render(next) {
 function bindStatic() {
   click("navPlay", () => setView("play"));
   click("navAvatars", () => setView("avatars"));
-  click("navSettings", () => setView("settings"));
-  click("openFeaturesBtn", () => setView("settings"));
-  click("railAccount", () => {
-    if (state.account) setView("settings");
-    else openLogin();
-  });
+  click("navSettings", () => setView(currentView === "settings" ? "play" : "settings"));
+  click("railAccount", () => openLogin());
   click("feedbackDismiss", () => showFeedback(""));
   click("repairBtn", async () => {
     if (await confirmAction("Reset settings?", "This replaces your unreadable settings file.", "Repair")) {
@@ -172,7 +195,6 @@ function bindStatic() {
     }
   });
 
-  click("settingsSignInBtn", () => openLogin());
   click("settingsSignOutBtn", () => send({ kind: "signOut" }));
   byId("swFeatParty").addEventListener("change", e => send({ kind: "switch", flag: "partyEnabled", enabled: e.target.checked }));
   byId("swFeatHomes").addEventListener("change", e => send({ kind: "switch", flag: "homeEnabled", enabled: e.target.checked }));
@@ -180,7 +202,17 @@ function bindStatic() {
   byId("swStartup").addEventListener("change", e => send({ kind: "switch", flag: "startWithWindows", enabled: e.target.checked }));
   byId("swShowLaunch").addEventListener("change", e => send({ kind: "switch", flag: "showOnLaunch", enabled: e.target.checked }));
   byId("swAutoUpdate").addEventListener("change", e => send({ kind: "switch", flag: "autoUpdates", enabled: e.target.checked }));
-  click("steamQueueBtn", () => send({ kind: "queueSteam" }));
+  click("steamQueueBtn", async () => {
+    const home = state.settings?.home;
+    if (!home || state.steamBusy || state.settings.pendingSteamUser) return;
+    const room = home.name || "your active home";
+    if (!await confirmAction("Change Steam launch option?", `Steam will restart to make ${room} your starting room in VRChat.`, "Set to home", false)) return;
+    if (!state.settings?.homeEnabled || home.link !== state.settings.home?.link) {
+      showFeedback("Your home changed. Check it before updating Steam.", true);
+      return;
+    }
+    send({ kind: "queueSteam" });
+  });
   click("steamCancelBtn", () => send({ kind: "cancelSteam" }));
   click("checkUpdateBtn", () => send({ kind: "checkUpdate" }));
   click("installUpdateBtn", () => send({ kind: "installUpdate" }));
@@ -194,18 +226,28 @@ function bindStatic() {
   byId("importFile").addEventListener("change", async e => {
     const file = e.target.files?.[0];
     if (!file) return;
+    const dialog = byId("importDialog");
+    const session = dialog.session;
+    const current = () => dialog.open && dialog.session === session && e.target.files?.[0] === file;
+    if (file.size > 65536) {
+      text("importError", "That file is too large to import.");
+      return;
+    }
     try {
       const content = await file.text();
-      if (await send({ kind: "import", text: content }, null, msg => text("importError", msg))) {
-        closeDialog("importDialog");
-      }
+      if (!current()) return;
+      const ok = await send({ kind: "import", text: content }, msg => {
+        if (current()) text("importError", msg);
+      });
+      if (ok && current()) closeDialog("importDialog");
     } catch {
-      text("importError", "Couldn’t read that file.");
+      if (current()) text("importError", "Couldn’t read that file.");
     }
   });
 
   for (const dlg of document.querySelectorAll("dialog")) {
     dlg.addEventListener("close", () => {
+      if (dlg.open || dlg.suspended) return;
       dlg.returnValue = "";
       const opener = dlg.__opener;
       dlg.__opener = null;
@@ -221,25 +263,22 @@ function bindStatic() {
     });
   }
 
-  click("confirmCancel", () => {
-    closeDialog("confirmDialog");
-    confirmResolve?.(false);
-    confirmResolve = null;
-  });
-  click("confirmOk", () => {
-    closeDialog("confirmDialog");
-    confirmResolve?.(true);
-    confirmResolve = null;
-  });
-  byId("confirmDialog").addEventListener("close", () => {
-    if (confirmResolve) {
-      confirmResolve(false);
-      confirmResolve = null;
-    }
+  for (const id of ["confirmCancel", "confirmOk"]) {
+    click(id, () => {
+      closeDialog("confirmDialog");
+      confirmResolve?.(id === "confirmOk");
+    });
+  }
+  byId("confirmDialog").addEventListener("close", e => {
+    if (!e.target.open) confirmResolve?.(false);
   });
 
   document.addEventListener("keydown", e => {
-    if (e.key === "Escape" && !document.querySelector("dialog[open]") && currentView === "settings") {
+    if (e.defaultPrevented || e.key !== "Escape" || document.querySelector("dialog[open]")) return;
+    if (currentView === "play" && !byId("savedHomes").hidden) {
+      byId("manageHomesBtn").click();
+      byId("manageHomesBtn").focus();
+    } else if (currentView === "settings") {
       setView("play");
     }
   });

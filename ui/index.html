@@ -8,7 +8,9 @@
   <link rel="icon" href="mark.svg">
   <link rel="stylesheet" href="theme.css">
   <link rel="stylesheet" href="app.css">
+  <link rel="stylesheet" href="play.css">
   <link rel="stylesheet" href="avatars.css">
+  <link rel="stylesheet" href="puppets.css">
   <link rel="stylesheet" href="expressions.css">
   <script defer src="common.js"></script>
   <script defer src="action-puppets.js"></script>
@@ -16,12 +18,22 @@
   <script defer src="sign-in.js"></script>
   <script defer src="party.js"></script>
   <script defer src="homes.js"></script>
+  <script defer src="avatar-library.js"></script>
+  <script defer src="avatar-links.js"></script>
   <script defer src="avatars-panels.js"></script>
   <script defer src="avatars-view.js"></script>
   <script defer src="app.js"></script>
 </head>
 <body>
   <svg xmlns="http://www.w3.org/2000/svg" width="0" height="0" aria-hidden="true" class="symbols">
+    <symbol id="glyph-chevron-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6" /></symbol>
+    <symbol id="glyph-list" viewBox="0 0 24 24"><path d="M3 5h.01M3 12h.01M3 19h.01M8 5h13M8 12h13M8 19h13"/></symbol>
+    <symbol id="glyph-sliders-horizontal" viewBox="0 0 24 24"><path d="M21 4h-7M10 4H3M21 12h-9M8 12H3M21 20h-5M12 20H3M14 2v4M8 10v4M16 18v4"/></symbol>
+    <symbol id="glyph-user-round-plus" viewBox="0 0 24 24"><path d="M2 21a8 8 0 0 1 13.292-6" /><circle cx="10" cy="8" r="5" /><path d="M19 16v6" /><path d="M22 19h-6" /></symbol>
+    <symbol id="glyph-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" /><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20" /><path d="M2 12h20" /></symbol>
+    <symbol id="glyph-eye" viewBox="0 0 24 24"><path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0" /><circle cx="12" cy="12" r="3" /></symbol>
+    <symbol id="glyph-eye-off" viewBox="0 0 24 24"><path d="M10.733 5.076a10.744 10.744 0 0 1 11.205 6.575 1 1 0 0 1 0 .696 10.8 10.8 0 0 1-1.444 2.49" /><path d="M14.084 14.158a3 3 0 0 1-4.242-4.242" /><path d="M17.479 17.499a10.75 10.75 0 0 1-15.417-5.151 1 1 0 0 1 0-.696 10.75 10.75 0 0 1 4.446-5.143" /><path d="m2 2 20 20" /></symbol>
+    <symbol id="glyph-pin" viewBox="0 0 24 24"><path d="M12 17v5" /><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z" /></symbol>
     <symbol id="glyph-settings" viewBox="0 0 24 24"><path d="M9.671 4.136a2.34 2.34 0 0 1 4.659 0 2.34 2.34 0 0 0 3.319 1.915 2.34 2.34 0 0 1 2.33 4.033 2.34 2.34 0 0 0 0 3.831 2.34 2.34 0 0 1-2.33 4.033 2.34 2.34 0 0 0-3.319 1.915 2.34 2.34 0 0 1-4.659 0 2.34 2.34 0 0 0-3.32-1.915 2.34 2.34 0 0 1-2.33-4.033 2.34 2.34 0 0 0 0-3.831A2.34 2.34 0 0 1 6.35 6.051a2.34 2.34 0 0 0 3.319-1.915" /><circle cx="12" cy="12" r="3" /></symbol>
     <symbol id="glyph-edit" viewBox="0 0 24 24"><path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z" /><path d="m15 5 4 4" /></symbol>
     <symbol id="glyph-avatar" viewBox="0 0 24 24"><path d="M20.38 3.46 16 2a4 4 0 0 1-8 0L3.62 3.46a2 2 0 0 0-1.34 2.23l.58 3.47a1 1 0 0 0 .99.84H6v10c0 1.1.9 2 2 2h8a2 2 0 0 0 2-2V10h2.15a1 1 0 0 0 .99-.84l.58-3.47a2 2 0 0 0-1.34-2.23" /></symbol>
@@ -50,156 +62,112 @@
   </svg>
 
   <div class="shell">
-    <aside class="rail">
-      <div class="brand">
-        <img src="mark.svg" alt="" width="20" height="20">
-        <span>VRC Together</span>
-      </div>
-      <nav class="nav" aria-label="Main">
-        <button id="navPlay" type="button" class="nav-item" aria-current="page">
-          <svg aria-hidden="true"><use href="#glyph-users"></use></svg>
-          <span>Play</span>
-        </button>
-        <button id="navAvatars" type="button" class="nav-item">
-          <svg aria-hidden="true"><use href="#glyph-avatar"></use></svg>
-          <span>Avatars</span>
-          <span id="avatarsLiveDot" class="nav-dot" hidden aria-label="Sharing active"></span>
-        </button>
-        <button id="navSettings" type="button" class="nav-item">
-          <svg aria-hidden="true"><use href="#glyph-settings"></use></svg>
-          <span>Settings</span>
-          <span id="updateDot" class="nav-dot update" hidden aria-label="Update ready"></span>
-        </button>
-      </nav>
-      <div class="rail-foot">
-        <button id="railAccount" type="button" class="rail-account clip">
-          <svg aria-hidden="true"><use href="#glyph-user"></use></svg>
-          <span id="railAccountText" class="clip">Sign in</span>
-        </button>
-        <div class="rail-status">
-          <span id="vrcDot" class="status-dot"></span>
-          <span id="vrcStatus" class="clip">VRChat closed</span>
-        </div>
-      </div>
-    </aside>
+    <nav class="topbar" aria-label="Main">
+      <img id="brand" src="mark.svg" alt="VRC Together" width="24" height="24">
+      <button id="navPlay" type="button" class="nav-item" aria-current="page">Play</button>
+      <button id="navAvatars" type="button" class="nav-item">Avatars<span id="avatarsLiveDot" class="nav-dot" hidden aria-label="Sharing active"></span></button>
+      <button id="railAccount" type="button" class="ghost sm" title="Sign in to VRChat">
+        <svg aria-hidden="true"><use href="#glyph-user"></use></svg>
+        <span id="railAccountText" class="clip">Sign in</span>
+      </button>
+      <span id="settingsAccountName" class="clip" hidden></span>
+      <button id="settingsSignOutBtn" type="button" class="ghost sm" hidden>Sign out</button>
+      <button id="navSettings" type="button" class="ghost icon-btn sm" title="Settings" aria-label="Settings">
+        <svg aria-hidden="true"><use href="#glyph-settings"></use></svg>
+        <span id="updateDot" class="nav-dot update" hidden aria-label="Update ready"></span>
+      </button>
+    </nav>
 
     <main class="main">
       <div id="configBanner" class="banner error" hidden role="alert"><span id="configError"></span><div class="banner-actions"><button id="repairBtn" type="button" class="sm">Repair</button></div></div>
       <div id="queueBanner" class="banner" hidden role="status"><span id="queueText" class="clip"></span><div class="banner-actions"><button id="queueJoin" type="button" class="primary sm">Join</button><button id="queueDismiss" type="button" class="ghost icon-btn sm" aria-label="Dismiss"><svg aria-hidden="true"><use href="#glyph-x"></use></svg></button></div></div>
       <div id="feedbackBanner" class="banner" hidden role="status"><span id="feedbackText" class="clip"></span><button id="feedbackDismiss" type="button" class="ghost icon-btn sm" aria-label="Dismiss"><svg aria-hidden="true"><use href="#glyph-x"></use></svg></button></div>
-
-      <section id="viewPlay" class="view" aria-label="Play">
-        <header class="world-bar">
-          <div class="world-meta">
-            <div class="world-title-row">
-              <h1 id="worldName" class="clip">VRChat closed</h1>
-              <span id="roomInfo" class="count-text" hidden></span>
-            </div>
-            <div class="world-sub">
-              <span id="presentText" class="clip" hidden></span>
-            </div>
-          </div>
-          <div class="world-actions">
-            <button id="rejoinBtn" type="button" class="sm" hidden>
-              <svg aria-hidden="true"><use href="#glyph-refresh"></use></svg>
-              <span id="rejoinLabel">Rejoin</span>
-            </button>
-            <button id="copyWorldBtn" type="button" class="sm" title="Copy current world link" hidden>
+      <section id="viewPlay" class="view scroller" aria-label="Play">
+        <h1 class="sr-only">Play</h1>
+        <div class="play-content">
+          <header id="worldBar" class="location-row" hidden>
+            <svg aria-hidden="true"><use href="#glyph-globe"></use></svg>
+            <strong id="worldName" class="clip"></strong>
+            <span id="roomInfo" class="count-text" hidden></span>
+            <button id="rejoinBtn" type="button" class="sm" hidden>Rejoin</button>
+            <button id="copyWorldBtn" type="button" class="ghost sm icon-btn" title="Copy current world link" aria-label="Copy current world link" hidden>
               <svg aria-hidden="true"><use href="#glyph-copy"></use></svg>
-              <span>Copy link</span>
             </button>
-          </div>
-        </header>
+          </header>
 
-        <div id="playGrid" class="play-grid">
-          <section id="partySection" class="pane" aria-labelledby="partyHeading">
-            <div class="pane-head">
-              <div class="pane-title">
-                <h2 id="partyHeading">Party</h2>
-                <span id="partyCount" class="count-text"></span>
+          <div id="playGrid" class="play-grid">
+            <section id="homesSection" aria-label="Homes">
+              <div id="homesEmpty" hidden>
+                <button id="addFirstHomeBtn" type="button" class="start-action">
+                  <svg aria-hidden="true"><use href="#glyph-home"></use></svg>
+                  Set home
+                  <svg aria-hidden="true"><use href="#glyph-chevron-right"></use></svg>
+                </button>
               </div>
-              <div class="pane-actions">
-                <button id="addFriendBtn" type="button" class="sm">
+              <div id="activeHomeCard" class="location-row" hidden>
+                <svg aria-hidden="true"><use href="#glyph-home"></use></svg>
+                <button id="manageHomesBtn" class="name-action" type="button" aria-expanded="false" aria-controls="savedHomes" title="Manage homes">
+                  <span id="activeHomeName" class="clip"></span>
+                  <svg aria-hidden="true"><use href="#glyph-chevron-down"></use></svg>
+                </button>
+                <button id="openHomeBtn" type="button" class="sm"><span>Open home</span></button>
+                <button id="copyHomeBtn" type="button" class="ghost sm icon-btn" title="Copy home link" aria-label="Copy home link">
+                  <svg aria-hidden="true"><use href="#glyph-copy"></use></svg>
+                </button>
+              </div>
+              <div id="savedHomes" hidden>
+                <div id="homesList"></div>
+                <div class="home-tools">
+                  <button id="addHomeBtn" type="button" class="sm ghost">
+                    <svg aria-hidden="true"><use href="#glyph-plus"></use></svg>Add home
+                  </button>
+                  <button id="editActiveHomeBtn" type="button" class="sm ghost">Edit home</button>
+                  <button id="syncHomeBtn" type="button" class="sm ghost" title="Sync home with connected friends" hidden>Sync home</button>
+                </div>
+              </div>
+            </section>
+
+            <section id="partySection" aria-label="Party">
+              <div id="partyEmpty" hidden>
+                <button id="addFirstFriendBtn" type="button" class="start-action">
+                  <svg aria-hidden="true"><use href="#glyph-users"></use></svg>
+                  Add friends
+                  <svg aria-hidden="true"><use href="#glyph-chevron-right"></use></svg>
+                </button>
+              </div>
+              <div id="partyHead" class="pane-head" hidden>
+                <h2 id="partyHeading">Party</h2>
+                <button id="addFriendBtn" type="button" class="ghost icon-btn sm" aria-label="Add friends" title="Add friends">
                   <svg aria-hidden="true"><use href="#glyph-plus"></use></svg>
-                  <span>Add</span>
                 </button>
                 <button id="invitePartyBtn" type="button" class="primary sm" hidden>Invite party</button>
                 <button id="cancelInviteBtn" type="button" class="sm" hidden>Cancel</button>
               </div>
-            </div>
-            <div id="partyEmpty" class="empty-box" hidden>
-              <p>No friends added.</p>
-              <button id="addFirstFriendBtn" type="button" class="primary">Add friends</button>
-            </div>
-            <div id="partyList" class="list-scroll scroller" hidden></div>
-            <div id="partySwitches" class="switches" hidden>
-              <label class="switch-row"><span>Invite on world change</span><input id="swAutoInvite" type="checkbox" role="switch"></label>
-              <label class="switch-row"><span>Open party invites</span><input id="swOpenInvites" type="checkbox" role="switch"></label>
-              <label id="autoAcceptRow" class="switch-row" hidden><span>Auto-invite requests</span><input id="swAutoAccept" type="checkbox" role="switch"></label>
-            </div>
-          </section>
-
-          <section id="homesSection" class="pane" aria-labelledby="homesHeading">
-            <div class="pane-head">
-              <div class="pane-title">
-                <h2 id="homesHeading">Homes</h2>
-                <span id="homesCount" class="count-text"></span>
-              </div>
-              <div class="pane-actions">
-                <button id="addHomeBtn" type="button" class="sm">
-                  <svg aria-hidden="true"><use href="#glyph-plus"></use></svg>
-                  <span>Add</span>
-                </button>
-              </div>
-            </div>
-            <div id="homesEmpty" class="empty-box" hidden>
-              <p>No home saved.</p>
-              <button id="addFirstHomeBtn" type="button" class="primary">Set home</button>
-            </div>
-            <div id="activeHomeCard" class="home-active" hidden>
-              <div class="home-active-top">
-                <span id="activeHomeName" class="home-active-name clip"></span>
-                <button id="editActiveHomeBtn" type="button" class="ghost icon-btn sm" aria-label="Edit home" title="Edit home">
-                  <svg aria-hidden="true"><use href="#glyph-edit"></use></svg>
-                </button>
-              </div>
-              <div class="home-active-btns">
-                <button id="openHomeBtn" type="button" class="primary sm">
-                  <svg aria-hidden="true"><use href="#glyph-home"></use></svg>
-                  <span>Open home</span>
-                </button>
-                <button id="copyHomeBtn" type="button" class="sm" title="Copy shared home link">
-                  <svg aria-hidden="true"><use href="#glyph-copy"></use></svg>
-                  <span>Copy</span>
-                </button>
-                <button id="syncHomeBtn" type="button" class="sm" hidden>Sync</button>
-              </div>
-            </div>
-            <div id="homesList" class="list-scroll scroller" hidden></div>
-            <div id="homeSwitches" class="switches" hidden>
-              <label class="switch-row"><span>Redirect Go Home</span><input id="swRedirectHome" type="checkbox" role="switch"></label>
-            </div>
-          </section>
-        </div>
-
-        <div id="allDisabledBox" class="avatars-empty" hidden>
-          <h2>All Play features are off</h2>
-          <button id="openFeaturesBtn" type="button" class="primary">Choose features</button>
+              <div id="partyList" class="scroller" hidden></div>
+              <label id="partySwitches" class="switch-row" hidden><span>Invite on world change</span><input id="swAutoInvite" type="checkbox" role="switch"></label>
+            </section>
+          </div>
         </div>
       </section>
-
       <section id="viewAvatars" class="view" aria-label="Avatars" hidden>
-        <div class="avatars-bar">
-          <nav id="linkPills" class="link-pills scroller" aria-label="Paired friends"></nav>
+        <h1 class="sr-only">Avatar controls</h1>
+        <div class="avatars-bar" id="avatarsBar" hidden>
+
+          <div class="link-switch">
+            <span id="linkDot" class="status-dot"></span>
+            <select id="linkSelect" aria-label="Paired friend"></select>
+            <strong id="linkName" class="clip" hidden></strong>
+          </div>
+          <div id="avatarTabs" class="tablist" role="tablist" aria-label="Avatar sections">
+            <button id="tabExpr" type="button" role="tab" aria-controls="panelExpr" aria-selected="true">Expressions</button>
+            <button id="tabLib" type="button" role="tab" aria-controls="panelLib" tabindex="-1" aria-selected="false">Library</button>
+            <button id="tabAccess" type="button" role="tab" aria-controls="panelAccess" tabindex="-1" aria-selected="false" hidden>Access</button>
+          </div>
           <div class="pane-actions">
-            <button id="pairNewBtn" type="button" class="sm">
-              <svg aria-hidden="true"><use href="#glyph-plus"></use></svg>
-              <span>Pair</span>
-            </button>
+            <button id="listBtn" type="button" aria-pressed="false" aria-controls="expressionList" class="ghost icon-btn sm" aria-label="Show controls list" title="Show controls list"><svg aria-hidden="true"><use href="#glyph-list"></use></svg></button>
+            <button id="pairNewBtn" type="button" class="ghost icon-btn sm" aria-label="Pair with a friend" title="Pair with a friend"><svg aria-hidden="true"><use href="#glyph-user-round-plus"></use></svg></button>
             <button id="linkPauseBtn" type="button" class="sm" hidden>Pause</button>
-            <button id="linkManageBtn" type="button" class="ghost icon-btn sm" aria-label="Connection settings" title="Connection settings" hidden>
-              <svg aria-hidden="true"><use href="#glyph-settings"></use></svg>
-            </button>
+            <button id="linkManageBtn" type="button" class="ghost icon-btn sm" aria-label="Connection settings" title="Connection settings" hidden><svg aria-hidden="true"><use href="#glyph-sliders-horizontal"></use></svg></button>
           </div>
         </div>
 
@@ -208,33 +176,25 @@
           <button id="avatarsErrorClose" type="button" class="ghost icon-btn sm" aria-label="Dismiss"><svg aria-hidden="true"><use href="#glyph-x"></use></svg></button>
         </div>
 
-        <div id="avatarsEmpty" class="avatars-empty" hidden>
-          <h2>Avatar controls</h2>
-          <div class="avatars-empty-btns">
-            <button id="startHostBtn" type="button" class="primary">Share my avatar</button>
-            <button id="startJoinBtn" type="button">Join a friend</button>
+        <div id="avatarsEmpty" class="start-view scroller">
+          <div class="start-actions">
+            <button id="startHostBtn" type="button" class="start-action"><svg aria-hidden="true"><use href="#glyph-avatar"></use></svg>Share my avatar<svg aria-hidden="true"><use href="#glyph-chevron-right"></use></svg></button>
+            <button id="startJoinBtn" type="button" class="start-action"><svg aria-hidden="true"><use href="#glyph-users"></use></svg>Join a friend<svg aria-hidden="true"><use href="#glyph-chevron-right"></use></svg></button>
           </div>
         </div>
-
         <div id="avatarsStandby" class="avatars-empty" hidden>
           <h2 id="standbyTitle">Paused</h2>
           <p id="standbyHint"></p>
           <div class="avatars-empty-btns">
             <button id="standbyResumeBtn" type="button" class="primary">Resume</button>
             <button id="standbyEditBtn" type="button" hidden>Edit access</button>
-            <button id="standbyForgetBtn" type="button" class="danger">Forget</button>
           </div>
         </div>
 
         <div id="avatarsWorkspace" class="view" hidden>
-          <div class="subtabs-bar">
-            <div id="avatarTabs" class="tablist" role="tablist" aria-label="Avatar sections">
-              <button id="tabExpr" type="button" role="tab" aria-selected="true">Expressions</button>
-              <button id="tabLib" type="button" role="tab" aria-selected="false">Avatars</button>
-              <button id="tabAccess" type="button" role="tab" aria-selected="false" hidden>Access</button>
-            </div>
+          <div class="avatar-actions">
             <div class="pane-actions">
-              <span id="avatarFeedback" class="count-text" role="status"></span>
+              <span id="avatarFeedback" class="count-text clip" role="status"></span>
               <button id="ownerApplyBtn" type="button" class="primary sm" hidden>Create invite</button>
               <button id="ownerCancelBtn" type="button" class="sm" hidden>Cancel</button>
             </div>
@@ -251,27 +211,14 @@
                   <h2 id="folder" class="clip">Expressions</h2>
                 </div>
                 <div class="wheel-slot">
-                  <div id="wheel" class="wheel-ring" aria-label="Expression wheel"></div>
+                  <div id="wheel" class="wheel-ring" role="group" aria-label="Expression wheel"></div>
                   <div id="blankWheel" class="avatars-empty blank-wheel" hidden>
                     <svg aria-hidden="true"><use href="#glyph-search"></use></svg>
                     <h2 id="noToggles">No controls shared</h2>
                   </div>
                 </div>
               </div>
-              <aside class="expr-panel">
-                <div id="looksBar" class="looks-bar" hidden>
-                  <div class="looks-head">
-                    <span>Looks</span>
-                    <div class="pane-actions">
-                      <button id="restoreLookBtn" type="button" class="sm" hidden>Restore</button>
-                      <button id="saveLookBtn" type="button" class="sm">
-                        <svg aria-hidden="true"><use href="#glyph-plus"></use></svg>
-                        <span>Save</span>
-                      </button>
-                    </div>
-                  </div>
-                  <div id="looksList" class="looks-list scroller"></div>
-                </div>
+              <div id="expressionList" class="expr-panel scroller" hidden>
                 <div class="expr-controls">
                   <input id="toggleFilter" type="search" placeholder="Search expressions" aria-label="Search expressions">
                   <label id="ownerScopeRow" class="switch-row" hidden>
@@ -279,20 +226,27 @@
                     <input id="selectAllBox" type="checkbox">
                   </label>
                 </div>
-                <div id="noMatches" class="avatars-empty" hidden>
-                  <p>No controls match your search.</p>
-                </div>
                 <div id="toggles" class="expr-list scroller"></div>
-                <div id="togglePager" class="expr-foot" hidden>
-                  <button id="togglePrev" type="button" class="ghost icon-btn sm" aria-label="Previous page">
-                    <svg aria-hidden="true"><use href="#glyph-chevron-left"></use></svg>
-                  </button>
-                  <span id="togglePage" class="count-text num">1 / 1</span>
-                  <button id="toggleNext" type="button" class="ghost icon-btn sm" aria-label="Next page">
-                    <svg aria-hidden="true"><use href="#glyph-chevron-right"></use></svg>
-                  </button>
-                </div>
-              </aside>
+              </div>
+            </div>
+            <div id="togglePager" class="expr-foot" hidden>
+              <button id="togglePrev" type="button" class="ghost icon-btn sm" aria-label="Previous page">
+                <svg aria-hidden="true"><use href="#glyph-chevron-left"></use></svg>
+              </button>
+              <span id="togglePage" class="count-text num">1 / 1</span>
+              <button id="toggleNext" type="button" class="ghost icon-btn sm" aria-label="Next page">
+                <svg aria-hidden="true"><use href="#glyph-chevron-right"></use></svg>
+              </button>
+            </div>
+            <div id="looksBar" class="looks-bar" hidden>
+              <button id="looksMenuBtn" type="button" class="ghost sm" popovertarget="looksMenu">Looks<svg aria-hidden="true"><use href="#glyph-chevron-down"></use></svg></button>
+              <button id="doneLooksBtn" type="button" class="sm" hidden>Done</button>
+              <div id="looksMenu" popover="auto">
+                <button id="saveLookBtn" type="button" class="ghost sm">Save look</button>
+                <button id="restoreLookBtn" type="button" class="ghost sm" hidden>Restore original</button>
+                <button id="editLooksBtn" type="button" class="ghost sm" hidden>Remove a look</button>
+              </div>
+              <div id="looksList" class="looks-list scroller" role="list" aria-label="Saved looks"></div>
             </div>
           </div>
 
@@ -309,9 +263,15 @@
                   <input id="avatarSearch" type="search" class="lib-search" placeholder="Search avatars" aria-label="Search avatars">
                   <button id="guestAddPubBtn" type="button" class="sm" hidden>Add public</button>
                 </div>
-                <div id="avatarGrid" class="avatar-grid scroller"></div>
+                <p id="avatarEmpty" class="no-results" role="status" hidden></p>
+                <div id="avatarGrid" class="avatar-grid scroller" role="radiogroup" aria-label="Shared avatars"></div>
+                <div id="avatarPager" class="expr-foot" hidden>
+                  <button id="avatarPrev" type="button" class="ghost icon-btn sm" aria-label="Previous avatars"><svg aria-hidden="true"><use href="#glyph-chevron-left"></use></svg></button>
+                  <span id="avatarPage" class="count-text num"></span>
+                  <button id="avatarNext" type="button" class="ghost icon-btn sm" aria-label="Next avatars"><svg aria-hidden="true"><use href="#glyph-chevron-right"></use></svg></button>
+                </div>
               </div>
-              <aside class="lib-preview">
+              <div id="avatarPreview" class="lib-preview scroller">
                 <div id="previewImg" class="preview-img">
                   <svg aria-hidden="true"><use href="#glyph-avatar"></use></svg>
                 </div>
@@ -319,100 +279,84 @@
                   <strong id="previewName" class="clip">Select an avatar</strong>
                   <span id="previewKind" class="count-text"></span>
                 </div>
-                <button id="wearBtn" type="button" class="primary" disabled>Change Into Avatar</button>
-              </aside>
+                <button id="wearBtn" type="button" class="primary" disabled>Change avatar</button>
+              </div>
             </div>
           </div>
 
           <div id="panelAccess" class="sub-panel" role="tabpanel" aria-labelledby="tabAccess" hidden>
             <div class="access-scroll scroller">
               <div class="group-box">
-                <p class="group-title">Friend access</p>
-                <label class="switch-row"><span>All avatar toggles</span><input id="allowAllToggles" type="checkbox" role="switch"></label>
+                <h2>Shared controls</h2>
+                <label class="switch-row"><span>All toggles on every avatar</span><input id="allowAllToggles" type="checkbox" role="switch"></label>
                 <label class="switch-row"><span>Owned avatars</span><input id="allowOwned" type="checkbox" role="switch"></label>
                 <label class="switch-row"><span>Public avatars</span><input id="allowPublic" type="checkbox" role="switch"></label>
                 <label id="allowPublicAddRow" class="switch-row" hidden><span>Let friend add avatars</span><input id="allowPublicAdd" type="checkbox" role="switch"></label>
               </div>
               <div class="group-box">
-                <p class="group-title">Public avatars</p>
-                <label class="field">
-                  <span>Avatar link or ID</span>
+                <h2>Public avatars</h2>
+                <div id="pubList" class="pub-list scroller"></div>
+                <form id="publicForm" novalidate>
+                  <label for="pubInput">Avatar link or ID</label>
                   <div class="inline-add">
-                    <input id="pubInput" type="text" placeholder="avtr_… or vrchat.com/home/avatar/…" spellcheck="false">
-                    <button id="pubAddBtn" type="button" class="sm">Add</button>
-                    <button id="pubAddCurrentBtn" type="button" class="sm">Add current</button>
+                    <input id="pubInput" type="text" placeholder="avtr_…" spellcheck="false" required>
+                    <button id="pubAddBtn" type="submit">Add</button>
                   </div>
-                </label>
-                <div id="pubList" class="pub-list"></div>
+                  <button id="pubAddCurrentBtn" type="button" class="sm ghost">Add current avatar</button>
+                </form>
               </div>
             </div>
           </div>
         </div>
       </section>
-
-      <section id="viewSettings" class="view" aria-label="Settings" hidden>
-        <div class="settings-scroll scroller">
-          <div class="settings-head">
-            <h1>Settings</h1>
-            <span id="appVersion" class="count-text num"></span>
-          </div>
-          <div class="settings-grid">
+      <section id="viewSettings" class="view scroller" aria-label="Settings" hidden>
+        <div class="preferences">
+          <h1 class="sr-only">Settings</h1>
+          <div class="settings-groups">
             <div class="settings-col">
-              <div class="group-box">
-                <p class="group-title">VRChat account</p>
-                <div class="settings-row">
-                  <span id="settingsAccountName">Not signed in</span>
-                  <div class="pane-actions">
-                    <button id="settingsSignInBtn" type="button" class="primary sm">Sign in</button>
-                    <button id="settingsSignOutBtn" type="button" class="sm" hidden>Sign out</button>
-                  </div>
-                </div>
-              </div>
-              <div class="group-box">
-                <p class="group-title">Features</p>
+              <section id="playSettings" class="group-box">
+                <h2>Play</h2>
+                <label id="openInvitesRow" class="switch-row"><span>Open party invites</span><input id="swOpenInvites" type="checkbox" role="switch"></label>
+                <label id="autoAcceptRow" class="switch-row"><span>Invite friends who ask</span><input id="swAutoAccept" type="checkbox" role="switch"></label>
+                <label id="homeSwitches" class="switch-row"><span>Redirect Go Home</span><input id="swRedirectHome" type="checkbox" role="switch"></label>
+              </section>
+              <section class="group-box">
+                <h2>Features</h2>
                 <label class="switch-row"><span>Party</span><input id="swFeatParty" type="checkbox" role="switch"></label>
                 <label class="switch-row"><span>Homes</span><input id="swFeatHomes" type="checkbox" role="switch"></label>
                 <label class="switch-row"><span>Avatars</span><input id="swFeatAvatars" type="checkbox" role="switch"></label>
-              </div>
+              </section>
             </div>
             <div class="settings-col">
-              <div class="group-box">
-                <p class="group-title">Windows and Steam</p>
+              <section class="group-box">
+                <h2>Startup</h2>
                 <label class="switch-row"><span>Start with Windows</span><input id="swStartup" type="checkbox" role="switch"></label>
                 <label class="switch-row"><span>Show when VRChat starts</span><input id="swShowLaunch" type="checkbox" role="switch"></label>
                 <div id="steamRow" class="settings-row">
-                  <span id="steamStatus">Steam launch option</span>
-                  <div class="pane-actions">
-                    <button id="steamQueueBtn" type="button" class="sm">Set Steam launch</button>
-                    <button id="steamCancelBtn" type="button" class="sm" hidden>Cancel</button>
-                  </div>
+                  <span id="steamStatus">Steam launch</span>
+                  <button id="steamQueueBtn" type="button" class="sm">Set to home</button>
+                  <button id="steamCancelBtn" type="button" class="sm" hidden>Cancel</button>
                 </div>
-              </div>
-              <div class="group-box">
-                <p class="group-title">Updates and data</p>
+              </section>
+              <section id="updatesGroup" class="group-box" hidden>
+                <h2>Updates</h2>
                 <label id="autoUpdateRow" class="switch-row"><span>Automatic updates</span><input id="swAutoUpdate" type="checkbox" role="switch"></label>
                 <div class="settings-row">
-                  <span id="updateStatus">Up to date</span>
-                  <div class="pane-actions">
-                    <button id="checkUpdateBtn" type="button" class="sm">Check for updates</button>
-                    <button id="installUpdateBtn" type="button" class="primary sm" hidden>Install update</button>
-                  </div>
+                  <button id="checkUpdateBtn" type="button" class="sm">Check for updates</button>
+                  <button id="installUpdateBtn" type="button" class="primary sm" hidden>Install update</button>
                 </div>
-                <div class="settings-row">
-                  <span>Import settings</span>
-                  <button id="importBtn" type="button" class="sm">Import</button>
-                </div>
-              </div>
-              <div class="settings-quit">
-                <button id="quitBtn" type="button" class="danger sm">Quit</button>
-              </div>
+                <span id="updateStatus" role="status"></span>
+              </section>
             </div>
+          </div>
+          <div class="settings-foot">
+            <button id="importBtn" type="button" class="ghost sm">Import settings</button>
+            <button id="quitBtn" type="button" class="ghost sm">Quit</button>
           </div>
         </div>
       </section>
     </main>
   </div>
-
   <dialog id="friendDialog" aria-labelledby="friendDlgTitle">
     <div class="dlg-head">
       <h1 id="friendDlgTitle">Add friends</h1>
@@ -420,10 +364,11 @@
     </div>
     <div id="pickerPane" class="dlg-body">
       <div class="inline-add">
-        <input id="friendSearch" type="search" placeholder="Search VRChat friends" aria-label="Search VRChat friends">
+        <input id="friendSearch" type="search" role="combobox" aria-controls="directoryList" aria-autocomplete="list" aria-expanded="true" placeholder="Search VRChat friends" aria-label="Search VRChat friends">
         <button id="refreshFriendsBtn" type="button" class="icon-btn" aria-label="Refresh friends" title="Refresh friends"><svg aria-hidden="true"><use href="#glyph-refresh"></use></svg></button>
       </div>
-      <div id="directoryList" class="picker-list scroller" role="listbox" aria-label="VRChat friends"></div>
+      <div id="directoryList" class="picker-list scroller" role="listbox" aria-multiselectable="true" aria-label="VRChat friends"></div>
+      <p id="pickerStatus" class="count-text" role="status" hidden></p>
       <p id="pickerError" class="err-msg" role="alert"></p>
       <div class="dlg-actions">
         <button id="manualModeBtn" type="button" class="ghost start">Add by link or ID</button>
@@ -433,7 +378,7 @@
     </div>
     <form id="friendForm" class="dlg-body" novalidate hidden>
       <label class="field"><span>Profile link or user ID</span><input id="friendProfile" type="text" placeholder="usr_… or vrchat.com/home/user/…" spellcheck="false" required></label>
-      <label class="field"><span>Name</span><input id="friendName" type="text" placeholder="Display name" maxlength="80"></label>
+      <label class="field"><span>Name</span><input id="friendName" type="text" maxlength="80"></label>
       <p id="friendFormError" class="err-msg" role="alert"></p>
       <div class="dlg-actions">
         <button id="friendBackBtn" type="button" class="ghost start">Back</button>
@@ -443,7 +388,6 @@
       </div>
     </form>
   </dialog>
-
   <dialog id="homeDialog" aria-labelledby="homeDlgTitle">
     <div class="dlg-head">
       <h1 id="homeDlgTitle">Set home</h1>
@@ -455,7 +399,7 @@
         <button id="homeSrcLink" type="button" aria-pressed="true">Paste link</button>
       </div>
       <label id="homeLinkField" class="field"><span>Instance link</span><input id="homeLinkInput" type="text" placeholder="vrchat.com/home/launch?…" spellcheck="false" required></label>
-      <label class="field"><span>Name</span><input id="homeNameInput" type="text" placeholder="Home name" maxlength="80"></label>
+      <label class="field"><span>Name</span><input id="homeNameInput" type="text" maxlength="80"></label>
       <label id="homeActivateRow" class="switch-row"><span>Use as active home</span><input id="homeActivateBox" type="checkbox" role="switch" checked></label>
       <p id="homeFormError" class="err-msg" role="alert"></p>
       <div class="dlg-actions">
@@ -465,7 +409,6 @@
       </div>
     </form>
   </dialog>
-
   <dialog id="login" aria-labelledby="loginTitle">
     <div class="dlg-head">
       <h1 id="loginTitle">Sign in to VRChat</h1>
@@ -473,14 +416,15 @@
     </div>
     <form id="loginForm" class="dlg-body" novalidate>
       <label class="field"><span>Username or email</span><input id="loginUser" type="text" autocomplete="username" spellcheck="false" required></label>
-      <label class="field">
-        <span>Password</span>
+      <div class="field">
+        <label for="loginPass">Password</label>
         <div class="pass-wrap">
           <input id="loginPass" type="password" autocomplete="current-password" required>
-          <button id="reveal" type="button" aria-label="Show password">Show</button>
+          <button id="reveal" type="button" class="ghost icon-btn sm" aria-label="Show password" title="Show password">
+            <svg aria-hidden="true"><use href="#glyph-eye"></use></svg>
+          </button>
         </div>
-      </label>
-      <p id="loginNotice" class="err-msg" role="status"></p>
+      </div>
       <p id="loginError" class="err-msg" role="alert"></p>
       <div class="dlg-actions">
         <button id="useQr" type="button" class="ghost start">Use QR code</button>
@@ -518,19 +462,18 @@
       </div>
     </div>
   </dialog>
-
   <dialog id="pairDialog" aria-labelledby="pairDlgTitle">
     <div class="dlg-head"><h1 id="pairDlgTitle">Pair with a friend</h1><button type="button" class="ghost icon-btn sm" data-close aria-label="Close"><svg aria-hidden="true"><use href="#glyph-x"></use></svg></button></div>
-    <div id="pairChoose" class="dlg-body">
+    <form id="pairChoose" class="dlg-body" novalidate>
       <div class="seg-row"><button id="pairModeHost" type="button" aria-pressed="true">Share mine</button><button id="pairModeJoin" type="button" aria-pressed="false">Join friend</button></div>
-      <label class="field"><span>Friend label</span><input id="pairLabel" type="text" placeholder="Friend name" maxlength="40"></label>
+      <label class="field"><span>Friend’s name</span><input id="pairLabel" type="text" placeholder="Optional" maxlength="40"></label>
       <div id="pairJoinFields" hidden>
-        <label class="field"><span>Invite code</span><input id="pairCodeInput" type="text" placeholder="Paste invite code" spellcheck="false"></label>
+        <label class="field"><span>Invite code</span><input id="pairCodeInput" type="text" autocomplete="off" spellcheck="false"></label>
         <label class="switch-row"><span>Remember friend</span><input id="pairJoinRemember" type="checkbox" role="switch" checked></label>
       </div>
       <p id="pairError" class="err-msg" role="alert"></p>
-      <div class="dlg-actions"><button type="button" data-close>Cancel</button><button id="pairStartBtn" type="button" class="primary">Continue</button></div>
-    </div>
+      <div class="dlg-actions"><button type="button" data-close>Cancel</button><button id="pairStartBtn" type="submit" class="primary">Continue</button></div>
+    </form>
     <div id="pairInvite" class="dlg-body" hidden>
       <p id="pairInviteStatus">Waiting for friend…</p>
       <button id="copyInviteBtn" type="button" class="primary"><svg aria-hidden="true"><use href="#glyph-copy"></use></svg><span>Copy invite code</span></button>
@@ -542,27 +485,24 @@
       <div class="dlg-actions"><button id="pairDeclineBtn" type="button">Cancel</button><button id="pairApproveBtn" type="button" class="primary" hidden>Allow control</button></div>
     </div>
   </dialog>
-
   <dialog id="linkDialog" aria-labelledby="linkDlgTitle">
     <div class="dlg-head"><h1 id="linkDlgTitle">Connection</h1><button type="button" class="ghost icon-btn sm" data-close aria-label="Close"><svg aria-hidden="true"><use href="#glyph-x"></use></svg></button></div>
     <form id="linkForm" class="dlg-body" novalidate>
-      <label class="field"><span>Label</span><input id="linkLabelInput" type="text" maxlength="40" required></label>
+      <label class="field"><span>Friend’s name</span><input id="linkLabelInput" type="text" maxlength="40" required></label>
       <label class="switch-row"><span>Sync shared home</span><input id="linkSyncHome" type="checkbox" role="switch"></label>
-      <label class="switch-row"><span id="linkFollowLabel">Follow friend’s worlds</span><input id="linkFollowFriend" type="checkbox" role="switch"></label>
+      <label class="switch-row"><span>Share and follow world changes</span><input id="linkFollowFriend" type="checkbox" role="switch"></label>
       <p id="linkFormError" class="err-msg" role="alert"></p>
       <div class="dlg-actions"><button id="linkForgetBtn" type="button" class="danger start">Forget friend</button><button type="button" data-close>Cancel</button><button type="submit" class="primary">Save</button></div>
     </form>
   </dialog>
-
   <dialog id="lookDialog" aria-labelledby="lookDlgTitle">
     <div class="dlg-head"><h1 id="lookDlgTitle">Save look</h1><button type="button" class="ghost icon-btn sm" data-close aria-label="Close"><svg aria-hidden="true"><use href="#glyph-x"></use></svg></button></div>
     <form id="lookForm" class="dlg-body" novalidate>
-      <label class="field"><span>Look name</span><input id="lookNameInput" type="text" placeholder="Comfy, Sleep…" maxlength="40" required autofocus></label>
+      <label class="field"><span>Look name</span><input id="lookNameInput" type="text" maxlength="40" required autofocus></label>
       <p id="lookFormError" class="err-msg" role="alert"></p>
       <div class="dlg-actions"><button type="button" data-close>Cancel</button><button type="submit" class="primary">Save look</button></div>
     </form>
   </dialog>
-
   <dialog id="guestPublicDialog" aria-labelledby="guestPubTitle">
     <div class="dlg-head"><h1 id="guestPubTitle">Add public avatar</h1><button type="button" class="ghost icon-btn sm" data-close aria-label="Close"><svg aria-hidden="true"><use href="#glyph-x"></use></svg></button></div>
     <form id="guestPubForm" class="dlg-body" novalidate>
@@ -571,16 +511,15 @@
       <div class="dlg-actions"><button type="button" data-close>Cancel</button><button type="submit" class="primary">Add</button></div>
     </form>
   </dialog>
-
   <dialog id="importDialog" aria-labelledby="importDlgTitle">
     <div class="dlg-head"><h1 id="importDlgTitle">Import settings</h1><button type="button" class="ghost icon-btn sm" data-close aria-label="Close"><svg aria-hidden="true"><use href="#glyph-x"></use></svg></button></div>
-    <div class="dlg-body"><input id="importFile" type="file" accept=".json,application/json"><p id="importError" class="err-msg" role="alert"></p><div class="dlg-actions"><button type="button" data-close>Cancel</button></div></div>
+    <div class="dlg-body"><label for="importFile">Settings file</label><input id="importFile" type="file" accept=".json,application/json"><p id="importError" class="err-msg" role="alert"></p><div class="dlg-actions"><button type="button" data-close>Cancel</button></div></div>
   </dialog>
-
   <dialog id="confirmDialog" aria-labelledby="confirmTitle">
     <div class="dlg-head"><h1 id="confirmTitle">Confirm</h1></div>
-    <div class="dlg-body"><p id="confirmBody"></p></div>
-    <div class="dlg-actions"><button id="confirmCancel" type="button" autofocus>Cancel</button><button id="confirmOk" type="button" class="danger">Remove</button></div>
+    <div class="dlg-body"><p id="confirmBody"></p>
+      <div class="dlg-actions"><button id="confirmCancel" type="button" autofocus>Cancel</button><button id="confirmOk" type="button" class="danger">Remove</button></div>
+    </div>
   </dialog>
 </body>
 </html>

@@ -1,354 +1,230 @@
 "use strict";
 
-function paginate(prefix, page, total) {
-  const pages = Math.max(1, total || 1);
+function paginate(prefix, page, pages) {
   visible(prefix + "Pager", pages > 1);
-  text(prefix + "Page", `${page + 1} / ${pages}`);
-  const prev = byId(prefix + "Prev");
-  const next = byId(prefix + "Next");
-  if (prev) prev.disabled = page <= 0;
-  if (next) next.disabled = page + 1 >= pages;
+  text(prefix + "Page", `${page + 1} / ${Math.max(1, pages)}`);
+  byId(prefix + "Prev").disabled = page <= 0;
+  byId(prefix + "Next").disabled = page + 1 >= pages;
 }
 
 const avatarPanels = (() => {
+  const perWheel = 8;
+  const perList = 64;
+  let page = 0;
+
   function displayOscName(raw) {
-    return String(raw || "").replace(/\\u([0-9a-fA-F]{4})/g, (_, hex) => String.fromCharCode(Number("0x" + hex)));
+    return raw.replace(/\\u([0-9a-fA-F]{4})/g, (_, hex) => String.fromCharCode(Number("0x" + hex)));
   }
 
-  function matchesOscFilter(name, filter) {
-    const tokens = filter ? filter.split(/\s+/).filter(Boolean) : [];
-    if (!tokens.length) return true;
-    const raw = name.toLowerCase();
-    const decoded = displayOscName(name).toLowerCase();
-    const norm = decoded.replace(/[/_-]+/g, " ");
-    return tokens.every(tok => raw.includes(tok) || decoded.includes(tok) || norm.includes(tok));
-  }
-
-  function makeWheelCenter(title, sub) {
-    const center = element("div", "wheel-center");
-    center.setAttribute("aria-hidden", "true");
-    center.append(element("span", "center-title", title), element("span", "center-sub", sub));
-    return center;
+  function filteredToggles(toggles) {
+    const tokens = byId("toggleFilter").value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+    const items = [];
+    toggles.forEach(([name, enabled], slot) => {
+      const label = displayOscName(name);
+      const haystack = tokens.length ? (name + " " + label + " " + label.replace(/[/_-]+/g, " ")).toLowerCase() : "";
+      if (tokens.every(token => haystack.includes(token))) items.push({ name, label, enabled, slot });
+    });
+    return items;
   }
 
   function renderLooks(state) {
-    const show = Boolean(state.liveMode && (state.guestMenu || state.ownerDraft));
+    const show = state.liveMode && Boolean(state.ownerDraft?.toggles.length || state.guestMenu?.toggles.length || state.guestMenu?.expressionMenu?.params?.length);
     visible("looksBar", show);
     if (!show) return;
+    const hasLooks = state.looks.length > 0;
+    const removing = hasLooks && !byId("doneLooksBtn").hidden;
+    visible("looksMenuBtn", !removing);
+    visible("doneLooksBtn", removing);
     visible("restoreLookBtn", state.canRestore);
-    const list = byId("looksList");
-    const nodes = state.looks.map((name, slot) => {
-      const chip = element("div", "look-chip");
-      const applyBtn = element("button", "look-apply", name);
-      applyBtn.type = "button";
-      applyBtn.title = name;
-      applyBtn.addEventListener("click", () => state.sendAction({ kind: "applyLook", slot, revision: state.currentRev }));
-      const delBtn = element("button", "look-del");
-      delBtn.type = "button";
-      labelButton(delBtn, `Remove look ${name}`);
-      delBtn.append(glyph("x"));
-      delBtn.addEventListener("click", () => state.sendAction({ kind: "deleteLook", slot, revision: state.currentRev }));
-      chip.append(applyBtn, delBtn);
-      return chip;
-    });
-    list.replaceChildren(...nodes);
-  }
-
-  function renderOwnerToggles(state) {
-    const draft = state.ownerDraft;
-    if (!draft) return;
-    actionMenu.reset();
-    byId("expressions").dataset.vrcMenu = "false";
-    byId("wheel").classList.remove("vrc-wheel");
-    visible("wheelCaption", false);
-    visible("up", false);
-    visible("crumbs", false);
-    visible("folder", true);
-    text("folder", "Toggles");
-    visible("ownerScopeRow", true);
-    visible("togglePager", false);
-
-    const filter = byId("toggleFilter").value.trim().toLowerCase();
-    const list = byId("toggles");
-    const wheel = byId("wheel");
-    const items = draft.toggles.filter(([name]) => matchesOscFilter(name, filter));
-    const sel = new Set(draft.selected);
-
-    const allInView = items.length > 0 && items.every(([n]) => sel.has(n));
-    const someInView = items.some(([n]) => sel.has(n));
-    const scopeBox = byId("selectAllBox");
-    scopeBox.checked = allInView;
-    scopeBox.indeterminate = !allInView && someInView;
-    scopeBox.disabled = items.length === 0;
-    visible("ownerScopeRow", items.length > 0);
-    text("selectAllLabel", filter ? `All matching (${items.length})` : `All toggles (${items.length})`);
-    const canShare = Boolean(
-      sel.size > 0 ||
-      draft.allToggles ||
-      byId("allowOwned").checked ||
-      byId("allowPublic").checked
-    );
-    byId("ownerApplyBtn").disabled = !canShare;
-
-    visible("noMatches", !items.length);
-    visible("wheel", items.length > 0);
-    visible("blankWheel", !items.length);
-    text("noToggles", filter ? "No toggles match your search" : "No toggles on this avatar");
-
-    const toggleItem = name => {
-      if (sel.has(name)) {
-        sel.delete(name);
-        draft.allToggles = false;
-        byId("allowAllToggles").checked = false;
-      } else {
-        sel.add(name);
-      }
-      draft.selected = [...sel];
-      renderOwnerToggles(state);
-    };
-
-    const rows = items.map(([name]) => {
-      const row = element("label", "switch-row");
-      const span = element("span", "clip", displayOscName(name));
-      span.title = name;
-      const box = element("input");
-      box.type = "checkbox";
-      box.checked = sel.has(name);
-      box.addEventListener("change", () => toggleItem(name));
-      row.append(span, box);
-      return row;
-    });
-    list.replaceChildren(...rows);
-
-    const slice = items.slice(0, 8);
-    const count = slice.length;
-    const arc = count > 0 ? (Math.PI * 2) / count : 0;
-    const wheelNodes = slice.map(([name], i) => {
-      const angle = i * arc;
-      const btn = element("button", "wedge");
-      btn.type = "button";
-      btn.setAttribute("role", "switch");
-      btn.setAttribute("aria-checked", String(sel.has(name)));
-      const label = displayOscName(name);
-      labelButton(btn, label);
-      if (count > 1) btn.style.clipPath = actionPuppets.sector(angle, arc);
-      const content = element("span", "wedge-content");
-      const [x, y] = actionPuppets.point(angle, 35);
-      content.style.left = x + "%";
-      content.style.top = y + "%";
-      content.append(element("span", "wedge-name", label));
-      btn.append(content);
-      btn.addEventListener("click", () => toggleItem(name));
-      return btn;
-    });
-    wheel.classList.toggle("dense", count >= 8);
-    wheel.replaceChildren(
-      ...wheelNodes,
-      makeWheelCenter("Shared", `${sel.size} / ${draft.toggles.length}`)
-    );
-  }
-
-  function renderGuestExpressions(state) {
-    const guest = state.guestMenu;
-    if (!guest) return;
-    visible("ownerScopeRow", false);
-    if (guest.expressionMenu?.items?.length) {
-      byId("expressions").dataset.vrcMenu = "true";
-      byId("wheel").classList.add("vrc-wheel");
-      actionMenu.open(guest.expressionMenu);
-      for (const [slot, data] of state.cachedIcons) {
-        actionMenu.receiveIcon(slot, data);
-      }
-      actionMenu.loadIcons();
-      return;
-    }
-    actionMenu.reset();
-    byId("expressions").dataset.vrcMenu = "false";
-    byId("wheel").classList.remove("vrc-wheel");
-    visible("wheelCaption", false);
-    visible("up", false);
-    visible("crumbs", false);
-    visible("folder", true);
-    text("folder", "Expressions");
-    visible("togglePager", false);
-
-    const filter = byId("toggleFilter").value.trim().toLowerCase();
-    const entries = guest.toggles
-      .map(([name, val], slot) => ({ name, val: Boolean(val), slot }))
-      .filter(item => matchesOscFilter(item.name, filter));
-
-    visible("noMatches", !entries.length);
-    visible("wheel", entries.length > 0);
-    visible("blankWheel", !entries.length);
-    text("noToggles", filter ? "No controls match your search" : "No controls shared");
-
-    const rows = entries.map(item => {
-      const row = element("label", "switch-row");
-      const span = element("span", "clip", item.name);
-      span.title = item.name;
-      const input = element("input");
-      input.type = "checkbox";
-      input.setAttribute("role", "switch");
-      input.checked = item.val;
-      input.addEventListener("change", () => {
-        state.sendAction({ kind: "set", slot: item.slot, enabled: input.checked, revision: state.currentRev });
-      });
-      row.append(span, input);
-      return row;
-    });
-    byId("toggles").replaceChildren(...rows);
-
-    const slice = entries.slice(0, 8);
-    const count = slice.length;
-    const arc = count > 0 ? (Math.PI * 2) / count : 0;
-    const wheelNodes = slice.map((item, i) => {
-      const angle = i * arc;
-      const btn = element("button", "wedge");
-      btn.type = "button";
-      btn.setAttribute("role", "switch");
-      btn.setAttribute("aria-checked", String(item.val));
-      labelButton(btn, item.name);
-      if (count > 1) btn.style.clipPath = actionPuppets.sector(angle, arc);
-      const content = element("span", "wedge-content");
-      const [x, y] = actionPuppets.point(angle, 35);
-      content.style.left = x + "%";
-      content.style.top = y + "%";
-      content.append(element("span", "wedge-name", item.name));
-      btn.append(content);
-      btn.addEventListener("click", () => {
-        state.sendAction({ kind: "set", slot: item.slot, enabled: !item.val, revision: state.currentRev });
-      });
-      return btn;
-    });
-    const wheel = byId("wheel");
-    wheel.classList.toggle("dense", count >= 8);
-    wheel.replaceChildren(...wheelNodes, makeWheelCenter("Expressions", `${entries.length}`));
-  }
-
-  function renderLibrary(state) {
-    const avatars = state.guestMenu?.avatars || [];
-    visible("guestAddPubBtn", Boolean(state.guestMenu?.canAdd));
-
-    let up = 0, pur = 0, pub = 0;
-    for (const a of avatars) {
-      if (a.public) pub++;
-      else if (a.purchased) pur++;
-      else up++;
-    }
-    const sel = byId("avatarCat");
-    if (sel) {
-      const labels = {
-        all: `All (${avatars.length})`,
-        uploads: `Uploaded (${up})`,
-        purchases: `Purchased (${pur})`,
-        public: `Public (${pub})`
-      };
-      for (const opt of sel.options) {
-        if (labels[opt.value]) opt.textContent = labels[opt.value];
-      }
-      sel.value = state.libCategory;
-    }
-
-    const query = byId("avatarSearch").value.trim().toLowerCase();
-    const filtered = avatars
-      .map((a, slot) => ({ ...a, slot }))
-      .filter(a => {
-        if (state.libCategory === "uploads" && (a.public || a.purchased)) return false;
-        if (state.libCategory === "purchases" && !a.purchased) return false;
-        if (state.libCategory === "public" && !a.public) return false;
-        return !query || a.name.toLowerCase().includes(query);
-      });
-
-    const grid = byId("avatarGrid");
-    if (!filtered.length) {
-      grid.replaceChildren(element("p", "count-text", avatars.length ? "No matching avatars." : "No avatars shared."));
-    } else {
-      const cards = filtered.map(item => {
-        const card = element("button", "avatar-card");
-        card.type = "button";
-        card.setAttribute("aria-pressed", String(state.selectedAvatar === item.slot));
-        const thumb = element("div", "avatar-thumb");
-        const jpg = state.previews.get(item.slot);
-        if (jpg) {
-          const img = element("img");
-          img.src = "data:image/jpeg;base64," + jpg;
-          img.alt = "";
-          thumb.append(img);
-        } else {
-          thumb.append(glyph("avatar"));
-          if (item.preview && !state.requestedPreviews.has(item.slot)) {
-            state.requestedPreviews.add(item.slot);
-            state.sendAction({ kind: "preview", slot: item.slot, revision: state.currentRev });
-          }
+    visible("editLooksBtn", hasLooks);
+    visible("looksList", hasLooks);
+    reconcileRows(byId("looksList"), state.looks, name => name, name => {
+      const item = element("div");
+      item.setAttribute("role", "listitem");
+      const button = element("button", "look-apply sm");
+      button.type = "button";
+      button.append(element("span", "clip", name), glyph("x"));
+      item.append(button);
+      return item;
+    }, (item, name, slot) => {
+      const button = item.firstElementChild;
+      button.lastElementChild.toggleAttribute("hidden", !removing);
+      button.classList.toggle("danger", removing);
+      labelButton(button, removing ? `Remove ${name}` : `Apply ${name}`);
+      button.onclick = async () => {
+        if (removing) {
+          if (!await confirmAction("Remove look?", name, "Remove")) return;
+          if (byId("looksList").children[slot] !== item || state.currentRev !== avatarsUi.revision()) return;
         }
-        const label = element("span", "avatar-card-name clip", item.name);
-        label.title = item.name;
-        card.append(thumb, label);
-        card.addEventListener("click", () => {
-          state.setSelectedAvatar(item.slot);
-          renderLibrary(state);
-        });
-        return card;
-      });
-      grid.replaceChildren(...cards);
-    }
-
-    const picked = avatars[state.selectedAvatar];
-    const pImg = byId("previewImg");
-    if (picked) {
-      const jpg = state.previews.get(state.selectedAvatar);
-      if (jpg) {
-        const img = element("img");
-        img.src = "data:image/jpeg;base64," + jpg;
-        img.alt = picked.name;
-        pImg.replaceChildren(img);
-      } else {
-        pImg.replaceChildren(glyph("avatar"));
-      }
-      text("previewName", picked.name);
-      const isWearing = state.guestMenu.current === state.selectedAvatar;
-      text("previewKind", isWearing ? "Currently wearing" : picked.public ? "Public" : picked.purchased ? "Purchased" : "Uploaded");
-      control("wearBtn", isWearing ? "Wearing" : "Change Into Avatar", isWearing);
-    } else {
-      pImg.replaceChildren(glyph("avatar"));
-      text("previewName", "Select an avatar");
-      text("previewKind", "");
-      control("wearBtn", "Change Into Avatar", true);
-    }
+        state.sendAction({ kind: removing ? "deleteLook" : "applyLook", slot, revision: state.currentRev });
+      };
+    });
   }
 
   function renderAccess(state) {
     const draft = state.ownerDraft;
-    if (!draft) return;
     byId("allowAllToggles").checked = Boolean(draft.allToggles);
     byId("allowOwned").checked = Boolean(draft.avatars);
     byId("allowPublic").checked = Boolean(draft.public?.share);
     visible("allowPublicAddRow", Boolean(draft.public?.share));
     byId("allowPublicAdd").checked = Boolean(draft.public?.add);
-
-    const list = byId("pubList");
-    const items = draft.items || [];
-    const nodes = items.map(item => {
+    byId("pubAddCurrentBtn").disabled = !draft.avatar;
+    reconcileRows(byId("pubList"), draft.items || [], item => item.id, item => {
       const row = element("div", "pub-row");
-      const name = element("span", "clip", item.name);
-      name.title = item.name;
-      const btns = element("div", "roster-actions");
-      const cp = element("button", "ghost icon-btn sm");
-      cp.type = "button";
-      labelButton(cp, "Copy avatar link");
-      cp.append(glyph("copy"));
-      copyLink(cp, () => `https://vrchat.com/home/avatar/${item.id}`, "Copied avatar link");
-      const rm = element("button", "ghost icon-btn sm");
-      rm.type = "button";
-      labelButton(rm, `Remove ${item.name}`);
-      rm.append(glyph("x"));
-      rm.addEventListener("click", () => state.sendAction({ kind: "removePublic", id: item.id, revision: state.currentRev }));
-      btns.append(cp, rm);
-      row.append(name, btns);
+      const actions = element("div", "roster-actions");
+      const copy = element("button", "ghost icon-btn sm");
+      copy.type = "button";
+      labelButton(copy, "Copy avatar link");
+      copy.append(glyph("copy"));
+      copyLink(copy, () => `https://vrchat.com/home/avatar/${item.id}`, "Copied avatar link");
+      const remove = element("button", "ghost icon-btn sm");
+      remove.type = "button";
+      remove.append(glyph("x"));
+      actions.append(copy, remove);
+      row.append(element("span", "clip"), actions);
       return row;
+    }, (row, item) => {
+      const [name, actions] = row.children;
+      if (name.textContent !== item.name) name.textContent = name.title = item.name;
+      const remove = actions.lastElementChild;
+      labelButton(remove, `Remove ${item.name}`);
+      remove.onclick = () => state.sendAction({ kind: "removePublic", id: item.id, revision: state.currentRev });
     });
-    list.replaceChildren(...nodes);
   }
 
-  return { renderLooks, renderOwnerToggles, renderGuestExpressions, renderLibrary, renderAccess, matchesOscFilter };
+  function renderScope(state, items, selected, filtered) {
+    const draft = state.ownerDraft;
+    const scope = byId("selectAllBox");
+    scope.checked = items.length > 0 && items.every(item => selected.has(item.name));
+    scope.indeterminate = !scope.checked && items.some(item => selected.has(item.name));
+    scope.disabled = !items.length;
+    text("selectAllLabel", (filtered ? "All matching" : "All toggles") + ` (${items.length})`);
+    const canShare = selected.size || draft.allToggles || draft.avatars || draft.public?.share || state.remembered;
+    byId("ownerApplyBtn").disabled = state.applying || !canShare;
+  }
+
+  function makeRow(item, owner) {
+    const row = element("label", "switch-row");
+    const name = element("span", "clip", item.label);
+    name.title = item.name;
+    const input = element("input");
+    input.type = "checkbox";
+    if (!owner) input.setAttribute("role", "switch");
+    row.append(name, input);
+    return row;
+  }
+
+  function makeWedge(item) {
+    if (!item) {
+      const center = element("div", "wheel-center");
+      center.setAttribute("aria-hidden", "true");
+      center.append(element("span", "center-title"), element("span", "center-sub"));
+      return center;
+    }
+    const button = element("button", "wedge");
+    button.type = "button";
+    button.setAttribute("role", "menuitemcheckbox");
+    labelButton(button, item.label);
+    const content = element("span", "wedge-content");
+    const last = item.label.split("/").filter(Boolean).at(-1) || item.label;
+    content.append(glyph("check"), element("span", "wedge-name", last));
+    button.append(content);
+    return button;
+  }
+
+  function renderFlat(state, nextPage = page) {
+    const owner = state.ownerDraft;
+    const guest = state.guestMenu;
+    const toggles = (owner || guest).toggles;
+    const items = filteredToggles(toggles);
+    const filtered = Boolean(byId("toggleFilter").value.trim());
+    const selected = new Set(owner?.selected);
+    const pages = Math.ceil(items.length / perWheel);
+    page = Math.max(0, Math.min(nextPage, pages - 1));
+    paginate("toggle", page, pages);
+    const first = page * perWheel;
+    const start = Math.floor(first / perList) * perList;
+
+    if (actionMenu.active()) actionMenu.reset();
+    byId("expressions").dataset.vrcMenu = "false";
+    visible("wheelCaption", false);
+    visible("ownerScopeRow", Boolean(owner && items.length));
+    visible("wheel", Boolean(items.length));
+    visible("blankWheel", !items.length);
+    text("noToggles", filtered ? "No matching controls" : owner ? "No toggles on this avatar" : "No controls shared");
+    if (owner) renderScope(state, items, selected, filtered);
+
+    const enabled = item => owner ? selected.has(item.name) : item.enabled;
+    const change = (item, value) => {
+      if (!owner) {
+        state.sendAction({ kind: "set", slot: item.slot, enabled: value, revision: state.currentRev });
+        return;
+      }
+      if (value) selected.add(item.name);
+      else {
+        selected.delete(item.name);
+        owner.allToggles = false;
+        byId("allowAllToggles").checked = false;
+      }
+      owner.selected = [...selected];
+      renderFlat(state);
+    };
+
+    const list = byId("toggles");
+    const key = item => item ? (owner ? "select:" : "control:") + item.name : "center";
+    reconcileRows(list, items.slice(start, start + perList), key, item => makeRow(item, owner), (row, item) => {
+      const input = row.lastElementChild;
+      input.checked = enabled(item);
+      input.onchange = () => change(item, input.checked);
+    });
+    const wheel = byId("wheel");
+    wheel.setAttribute("role", "menu");
+    wheel.classList.remove("vrc-wheel");
+    const shown = items.slice(first, first + perWheel);
+    const arc = 2 * Math.PI / Math.max(1, shown.length);
+    wheel.classList.toggle("dense", shown.length >= 8);
+    const focused = shown.findIndex(item => key(item) === document.activeElement.itemKey);
+    reconcileRows(wheel, [...shown, null], key, makeWedge, (node, item, i) => {
+      if (!item) {
+        node.firstElementChild.textContent = owner ? "Shared" : "Expressions";
+        node.lastElementChild.textContent = owner ? `${selected.size} / ${toggles.length}` : String(items.length);
+        return;
+      }
+      node.tabIndex = Math.max(focused, 0) === i ? 0 : -1;
+      const angle = i * arc;
+      const [x, y] = actionPuppets.point(angle, 35);
+      node.style.clipPath = shown.length > 1 ? actionPuppets.sector(angle, arc) : "";
+      node.firstElementChild.style.left = x + "%";
+      node.firstElementChild.style.top = y + "%";
+      node.setAttribute("aria-checked", String(enabled(item)));
+      node.onclick = () => change(item, !enabled(item));
+    });
+  }
+
+  function renderExpressions(state, restart = false) {
+    if (restart) page = 0;
+    const menu = state.guestMenu?.expressionMenu;
+    if (!menu?.items?.length) {
+      renderFlat(state);
+      return;
+    }
+    byId("expressions").dataset.vrcMenu = "true";
+    byId("wheel").classList.add("vrc-wheel");
+    visible("ownerScopeRow", false);
+    actionMenu.open(menu, state.cachedIcons);
+  }
+
+  function step(state, offset) {
+    if (actionMenu.active()) {
+      if (offset < 0) actionMenu.prevPage();
+      else actionMenu.nextPage();
+      return;
+    }
+    renderFlat(state, page + offset);
+    const list = byId("toggles");
+    const target = list.children[(page * perWheel) % perList];
+    if (target) list.scrollTop = target.getBoundingClientRect().top - list.getBoundingClientRect().top + list.scrollTop;
+  }
+
+  return { renderLooks, renderAccess, renderExpressions, renderFlat, filteredToggles, step };
 })();

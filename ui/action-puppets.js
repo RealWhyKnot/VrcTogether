@@ -1,6 +1,20 @@
 "use strict";
 
 const actionPuppets = (() => {
+  function mountIcon(wrap, data, fallback) {
+    if (!data) {
+      wrap.replaceChildren(glyph(fallback));
+      return;
+    }
+    const mime = data.startsWith("iVBOR") ? "png" : data.startsWith("UklGR") ? "webp" : "jpeg";
+    const img = element("img", "wedge-art");
+    img.alt = "";
+    img.decoding = "async";
+    img.addEventListener("error", () => img.replaceWith(glyph(fallback)), { once: true });
+    img.src = "data:image/" + mime + ";base64," + data;
+    wrap.replaceChildren(img);
+  }
+
   function percentText(value) {
     return Math.round(Math.max(0, Math.min(1, value)) * 100) + "%";
   }
@@ -8,7 +22,8 @@ const actionPuppets = (() => {
   function renderRadial(wheel, item, api) {
     const slot = item.subParams[0];
     const initial = Math.max(0, Math.min(1, api.floatOf(slot)));
-    const box = element("div", "vrc-puppet radial-puppet");
+    const panel = element("div", "vrc-puppet");
+    const box = element("div", "radial-puppet");
     box.tabIndex = 0;
     box.setAttribute("role", "slider");
     box.setAttribute("aria-label", item.name);
@@ -45,8 +60,9 @@ const actionPuppets = (() => {
     done.addEventListener("click", e => { e.stopPropagation(); api.close(); });
     readout.append(art, pct, title, done);
 
-    box.append(svg, readout);
-    wheel.replaceChildren(box);
+    box.append(svg);
+    panel.append(box, readout);
+    wheel.replaceChildren(panel);
 
     const paint = value => {
       const clamped = Math.max(0, Math.min(1, value));
@@ -71,7 +87,7 @@ const actionPuppets = (() => {
 
     let activePointer = null;
     box.addEventListener("pointerdown", e => {
-      if (e.target === done) return;
+      if (e.button !== 0 || activePointer !== null) return;
       activePointer = e.pointerId;
       api.setDragging(slot);
       try { box.setPointerCapture(e.pointerId); } catch {}
@@ -183,7 +199,7 @@ const actionPuppets = (() => {
 
     let ptr = null;
     box.addEventListener("pointerdown", e => {
-      if (footer.contains(e.target)) return;
+      if (footer.contains(e.target) || e.button !== 0 || ptr !== null) return;
       ptr = e.pointerId;
       try { box.setPointerCapture(e.pointerId); } catch {}
       const [x, y] = fromEvent(e);
@@ -202,13 +218,23 @@ const actionPuppets = (() => {
     };
     box.addEventListener("pointerup", end);
     box.addEventListener("pointercancel", end);
+    box.setAttribute("role", "group");
     resetBtn.addEventListener("click", () => emitXY(0, 0, true));
     doneBtn.addEventListener("click", api.close);
     box.addEventListener("keydown", e => {
       if (e.key === "Escape" || e.key === "Backspace") {
         e.preventDefault();
         api.close();
+        return;
       }
+      const step = e.shiftKey ? 0.01 : 0.05;
+      const offsets = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, step], ArrowDown: [0, -step] };
+      if (!Object.hasOwn(offsets, e.key)) return;
+      e.preventDefault();
+      const [dx, dy] = offsets[e.key];
+      const [x, y] = currentXY();
+      const scale = Math.max(1, Math.hypot(x + dx, y + dy));
+      emitXY((x + dx) / scale, (y + dy) / scale, true);
     });
     box.focus({ preventScroll: true });
     return () => {
@@ -222,7 +248,7 @@ const actionPuppets = (() => {
     let held = false;
     let ptr = null;
     const down = e => {
-      if (held || isBusy()) return;
+      if (held || isBusy() || (e && e.button !== 0)) return;
       held = true;
       if (e && e.pointerId !== undefined) {
         ptr = e.pointerId;
@@ -240,6 +266,8 @@ const actionPuppets = (() => {
     el.addEventListener("pointerdown", down);
     el.addEventListener("pointerup", up);
     el.addEventListener("pointercancel", up);
+    el.addEventListener("lostpointercapture", up);
+    el.addEventListener("blur", up);
     el.addEventListener("keydown", e => {
       if (e.key === " " || e.key === "Enter") { e.preventDefault(); down(); }
     });
@@ -264,7 +292,6 @@ const actionPuppets = (() => {
     if (item.kind === "subMenu") {
       const btn = element("button", "row folder vrc-row");
       btn.type = "button";
-      btn.setAttribute("role", "menuitem");
       btn.title = title;
       btn.append(makeThumb("vrc-folder"), makeMeta(), glyph("chevron-right"));
       btn.addEventListener("click", () => api.enterTrail(item, trail));
@@ -274,7 +301,6 @@ const actionPuppets = (() => {
       const activeNow = api.isActive(item);
       const label = element("label", "row parameter switch vrc-row" + (activeNow ? " on" : ""));
       label.title = title;
-      const state = element("small", "row-state", activeNow ? "On" : "Off");
       const input = element("input");
       input.type = "checkbox";
       input.checked = activeNow;
@@ -283,8 +309,8 @@ const actionPuppets = (() => {
       input.setAttribute("aria-label", item.name);
       input.dataset.paramSlot = String(item.param ?? "");
       input.addEventListener("change", () => api.triggerToggle(item));
-      label.append(makeThumb("vrc-person"), makeMeta(), state, input);
-      api.trackRow?.({ item, input, row: label, state });
+      label.append(makeThumb("vrc-person"), makeMeta(), input);
+      api.trackRow({ item, input, row: label });
       return label;
     }
     if (item.kind === "radial" && item.subParams?.length) {
@@ -409,5 +435,5 @@ const actionPuppets = (() => {
     }));
   }
 
-  return { renderRadial, renderAxis, makeRow, bindHold, percentText, point, sector, fallbackFor, badgeGlyph, renderCrumbs };
+  return { mountIcon, renderRadial, renderAxis, makeRow, bindHold, percentText, point, sector, fallbackFor, badgeGlyph, renderCrumbs };
 })();

@@ -9,12 +9,31 @@ const verificationLabels = {
 let loginReturn;
 let wantsQr = false;
 let verificationMethod = null;
+let loginAttempt = null;
+let loginFailure = "";
+
+async function submitLogin(action) {
+  const dialog = byId("login");
+  if (loginAttempt || !dialog.open) return;
+  const attempt = Symbol();
+  loginAttempt = attempt;
+  loginFailure = "";
+  renderLogin(state);
+  await send(action, message => {
+    if (dialog.open && loginAttempt === attempt) loginFailure = message;
+  });
+  if (loginAttempt === attempt) {
+    loginAttempt = null;
+    if (dialog.open) renderLogin(state);
+  }
+}
 
 function revealPassword(show) {
   byId("loginPass").type = show ? "text" : "password";
   const label = show ? "Hide" : "Show";
-  text("reveal", label);
-  byId("reveal").setAttribute("aria-label", label + " password");
+  const button = byId("reveal");
+  labelButton(button, label + " password");
+  button.querySelector("use").setAttribute("href", show ? "#glyph-eye-off" : "#glyph-eye");
 }
 
 function clearSecrets() {
@@ -28,7 +47,8 @@ function clearSecrets() {
 
 function openLogin(onReturn) {
   if (state.account || byId("login").open) return;
-  if (wantsQr || verificationMethod || busy.has("loginSubmit")) cancelLogin();
+  if (wantsQr || verificationMethod || loginAttempt) cancelLogin();
+  loginFailure = "";
   loginReturn = onReturn;
   wantsQr = false;
   verificationMethod = null;
@@ -39,7 +59,6 @@ function openLogin(onReturn) {
   }
   text("loginError", "");
   text("twoFactorError", "");
-  text("loginNotice", "");
   renderLogin(state);
   showDialog("login");
   if (state.twoFactor?.length) byId("twoFactorCode").focus();
@@ -90,7 +109,7 @@ function showVerification(methods, working) {
   }
 }
 
-function renderLogin(next, previous) {
+function renderLogin(next) {
   const dialog = byId("login");
   if (next.account) {
     if (dialog.open) {
@@ -109,67 +128,81 @@ function renderLogin(next, previous) {
   visible("twoFactorForm", Boolean(twoFactor));
   visible("approval", qrMode);
 
-  const working = Boolean(next.authBusy || busy.has("loginSubmit"));
+  const working = Boolean(next.authBusy || loginAttempt);
+  const error = loginFailure || (working ? "" : next.accountError || "");
   if (twoFactor) {
     revealPassword(false);
     byId("loginPass").value = "";
     showVerification(twoFactor, working);
-    text("twoFactorError", next.accountError || "");
+    text("twoFactorError", error);
   } else if (qrMode) {
-    const failed = !working && !approval && Boolean(next.accountError);
-    text("qrStatus", approval ? "Scan with a signed-in device." : (next.accountError || "Connecting to VRChat…"));
+    const failed = !working && !approval && Boolean(error);
+    text("qrStatus", error || (approval ? "Scan with a signed-in device." : "Connecting to VRChat…"));
     visible("qrBox", Boolean(approval));
     visible("openBrowser", Boolean(approval));
     visible("retryQr", failed);
     if (approval) displayCode(approval);
+    if (dialog.open && (!dialog.contains(document.activeElement) || document.activeElement.closest("[hidden]"))) {
+      byId("usePassword").focus();
+    }
   } else {
     byId("loginUser").readOnly = working;
     byId("loginPass").readOnly = working;
     byId("useQr").disabled = working;
     control("loginSubmit", working ? "Signing in…" : "Sign in", working);
-    text("loginNotice", next.accountError && previous?.account ? "" : "");
-    text("loginError", next.accountError || "");
+    text("loginError", error);
   }
 }
 
 function cancelLogin() {
+  const pending = loginAttempt;
+  loginAttempt = null;
+  loginFailure = "";
   wantsQr = false;
   verificationMethod = null;
   clearSecrets();
-  if (state.authBusy || state.twoFactor?.length || state.approval) {
+  if (pending || state.authBusy || state.twoFactor?.length || state.approval || state.accountError) {
     send({ kind: "cancelSignIn" }).catch(() => {});
   }
 }
 
 function initSignIn() {
+  for (const id of ["loginUser", "loginPass", "twoFactorCode"]) {
+    byId(id).addEventListener("input", e => {
+      loginFailure = "";
+      e.target.removeAttribute("aria-invalid");
+      text(id === "twoFactorCode" ? "twoFactorError" : "loginError", "");
+    });
+  }
   click("reveal", () => revealPassword(byId("loginPass").type === "password"));
-  click("useQr", async () => {
+  const requestCode = () => {
     wantsQr = true;
-    text("loginError", "");
-    renderLogin(state);
-    await send({ kind: "signInQr" });
-  });
-  click("retryQr", async () => {
-    wantsQr = true;
-    renderLogin(state);
-    await send({ kind: "signInQr" });
-  });
-  click("usePassword", async () => {
+    clearSecrets();
+    submitLogin({ kind: "signInQr" });
+  };
+  click("useQr", requestCode);
+  click("retryQr", requestCode);
+  const usePassword = async () => {
+    const dialog = byId("login");
+    const session = dialog.session;
     wantsQr = false;
-    await send({ kind: "cancelSignIn" });
-    renderLogin(state);
-    byId("loginUser").focus();
-  });
-  click("openBrowser", () => send({ kind: "openSignIn" }));
-  click("twoFactorBack", async () => {
     verificationMethod = null;
+    loginAttempt = null;
+    loginFailure = "";
+    clearSecrets();
     await send({ kind: "cancelSignIn" });
-    renderLogin(state);
-    byId("loginUser").focus();
-  });
+    if (dialog.open && dialog.session === session) {
+      renderLogin(state);
+      byId("loginUser").focus();
+    }
+  };
+  click("usePassword", usePassword);
+  click("twoFactorBack", usePassword);
+  click("openBrowser", () => send({ kind: "openSignIn" }, message => text("qrStatus", message)));
   byId("methods").addEventListener("change", e => {
     if (e.target.name === "method" && e.target.checked) {
       verificationMethod = e.target.value;
+      loginFailure = "";
       const input = byId("twoFactorCode");
       input.value = "";
       input.removeAttribute("aria-invalid");
@@ -186,6 +219,7 @@ function initSignIn() {
       byId("loginUser").setAttribute("aria-invalid", String(!username));
       byId("loginPass").setAttribute("aria-invalid", String(!password));
       text("loginError", "Enter your username and password.");
+      byId(!username ? "loginUser" : "loginPass").focus();
       return;
     }
     byId("loginUser").removeAttribute("aria-invalid");
@@ -193,7 +227,7 @@ function initSignIn() {
     text("loginError", "");
     byId("loginPass").value = "";
     revealPassword(false);
-    await send({ kind: "signIn", username, password }, "loginSubmit");
+    await submitLogin({ kind: "signIn", username, password });
   });
   byId("twoFactorForm").addEventListener("submit", async e => {
     e.preventDefault();
@@ -201,13 +235,15 @@ function initSignIn() {
     if (!code) {
       byId("twoFactorCode").setAttribute("aria-invalid", "true");
       text("twoFactorError", "Enter the verification code.");
+      byId("twoFactorCode").focus();
       return;
     }
     byId("twoFactorCode").removeAttribute("aria-invalid");
     text("twoFactorError", "");
-    await send({ kind: "verifyTwoFactor", method: verificationMethod, code }, "loginSubmit");
+    await submitLogin({ kind: "verifyTwoFactor", method: verificationMethod, code });
   });
   byId("login").addEventListener("close", () => {
+    if (byId("login").open) return;
     byId("login").returnValue = "";
     if (!state.account) cancelLogin();
     loginReturn = undefined;

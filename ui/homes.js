@@ -2,43 +2,24 @@
 
 const homesUi = (() => {
   let editingHomeLink = null;
-  let draftLink = "";
+  let pasted;
+  let current;
 
   function renderWorldBar(s) {
-    const worldTitle = s.world || (s.running ? "Not in a world" : "VRChat closed");
-    text("worldName", worldTitle);
-
+    const last = s.recentRooms?.[0];
+    const canRejoin = Boolean(last && (!s.world || !s.running));
+    const title = s.world || (canRejoin ? last.name || "Last room" : "");
     const info = s.roomInfo;
-    if (s.world && info && (info.capacity > 0 || info.region)) {
-      const parts = [];
-      if (info.capacity > 0) parts.push(`${info.users}/${info.capacity}`);
-      if (info.region) parts.push(info.region);
-      text("roomInfo", parts.join(" · "));
-      visible("roomInfo", true);
-    } else {
-      visible("roomInfo", false);
-    }
-
-    const present = s.presentNames || [];
-    if (s.world && present.length) {
-      const shown = present.slice(0, 3).join(", ");
-      const extra = present.length > 3 ? ` +${present.length - 3}` : "";
-      text("presentText", `Here: ${shown}${extra}`);
-      visible("presentText", true);
-    } else {
-      visible("presentText", false);
-    }
-
-    const recent = s.recentRooms || [];
-    const showRejoin = recent.length > 0 && (!s.world || !s.running);
-    visible("rejoinBtn", showRejoin);
-    if (showRejoin) {
-      text("rejoinLabel", `Rejoin ${recent[0].name}`);
-      byId("rejoinBtn").disabled = Boolean(s.opening);
-    }
-
-    const showCopyWorld = Boolean(s.worldLink) && !s.atHome;
-    visible("copyWorldBtn", showCopyWorld);
+    const people = s.presentNames || [];
+    visible("worldBar", Boolean(title));
+    text("worldName", title);
+    byId("worldName").title = [title, info?.region, people.join(", ")].filter(Boolean).join(" · ");
+    visible("roomInfo", Boolean(s.world && info?.capacity > 0));
+    if (info?.capacity > 0) text("roomInfo", `${info.users}/${info.capacity}`);
+    byId("roomInfo").title = info?.region || "";
+    visible("rejoinBtn", canRejoin);
+    byId("rejoinBtn").disabled = Boolean(s.opening);
+    visible("copyWorldBtn", Boolean(s.worldLink && !s.atHome && !canRejoin));
 
     if (s.queueReady) {
       text("queueText", `Queue ready: ${s.queueReady.world}`);
@@ -51,16 +32,21 @@ const homesUi = (() => {
   function renderHomes(s, avatarCtx) {
     const enabled = Boolean(s.settings?.homeEnabled);
     visible("homesSection", enabled);
-    if (!enabled) return;
+    if (!enabled) {
+      expandHomes(false);
+      return;
+    }
 
     const active = s.settings.home || null;
     const saved = s.settings.homes?.length ? s.settings.homes : (active ? [active] : []);
     const hasHome = Boolean(active || saved.length);
 
-    text("homesCount", saved.length ? `${saved.length}/8` : "");
+    if (!hasHome) expandHomes(false);
     visible("homesEmpty", !hasHome);
+    visible("addHomeBtn", hasHome);
+    byId("addHomeBtn").disabled = saved.length >= 8;
+    byId("addHomeBtn").title = saved.length >= 8 ? "All eight homes are in use" : "Add home";
     visible("activeHomeCard", Boolean(active));
-    visible("homeSwitches", Boolean(active));
 
     const canSync = Boolean(
       active && (avatarCtx?.links || []).some(l => l.live && l.syncHome)
@@ -71,6 +57,7 @@ const homesUi = (() => {
       text("activeHomeName", active.name || "Shared home");
       const btn = byId("openHomeBtn");
       btn.disabled = Boolean(s.opening || s.atHome);
+      btn.classList.toggle("primary", !s.canInvite && !s.sending && !btn.disabled);
       btn.querySelector("span").textContent = s.atHome ? "At home" : (s.running ? "Open home" : "Launch home");
       byId("swRedirectHome").checked = Boolean(s.settings.redirectHome);
     }
@@ -78,86 +65,84 @@ const homesUi = (() => {
     const list = byId("homesList");
     const others = saved.filter(h => !active || h.link !== active.link);
     visible("homesList", others.length > 0);
-    if (others.length > 0) {
-      const nodes = others.map(home => {
-        const row = element("div", "home-row");
-        const nameEl = element("span", "home-row-name clip", home.name || "Saved home");
-        nameEl.title = home.name || "Saved home";
-        const actions = element("div", "roster-actions");
-        const useBtn = element("button", "ghost sm", "Use");
-        useBtn.type = "button";
-        useBtn.addEventListener("click", () => send({ kind: "selectHome", link: home.link }));
-        const openBtn = element("button", "sm", "Open");
-        openBtn.type = "button";
-        openBtn.disabled = Boolean(s.opening);
-        openBtn.addEventListener("click", () => send({ kind: "openInstance", link: home.link }));
-        const editBtn = element("button", "ghost icon-btn sm");
-        editBtn.type = "button";
-        labelButton(editBtn, "Edit home");
-        editBtn.append(glyph("edit"));
-        editBtn.addEventListener("click", () => openEdit(home));
-        actions.append(useBtn, openBtn, editBtn);
-        row.append(nameEl, actions);
-        return row;
+    reconcileRows(list, others, home => home.link, home => {
+      const row = element("div", "home-row");
+      const actions = element("div", "roster-actions");
+      const use = element("button", "ghost sm icon-btn");
+      use.type = "button";
+      use.append(glyph("pin"));
+      use.addEventListener("click", async () => {
+        if (await send({ kind: "selectHome", link: home.link })) {
+          expandHomes(false);
+          byId("manageHomesBtn").focus();
+        }
       });
-      list.replaceChildren(...nodes);
-    } else {
-      list.replaceChildren();
-    }
+      const open = element("button", "sm", "Open");
+      open.type = "button";
+      open.addEventListener("click", () => send({ kind: "openInstance", link: home.link }));
+      const edit = element("button", "ghost icon-btn sm");
+      edit.type = "button";
+      edit.append(glyph("edit"));
+      edit.addEventListener("click", () => openEdit(state.settings.homes.find(h => h.link === home.link)));
+      actions.append(open, use, edit);
+      row.append(element("span", "home-row-name clip"), actions);
+      return row;
+    }, (row, home) => {
+      const name = home.name || "Saved home";
+      const [title, actions] = row.children;
+      if (title.textContent !== name) title.textContent = title.title = name;
+      const [open, use, edit] = actions.children;
+      open.disabled = Boolean(s.opening);
+      labelButton(open, `Open ${name}`);
+      labelButton(use, `Set ${name} as active home`);
+      labelButton(edit, `Edit ${name}`);
+    });
   }
 
   function setHomeSource(useCurrent) {
+    const link = byId("homeLinkInput");
+    const name = byId("homeNameInput");
+    if (byId("homeDialog").open) {
+      const previous = link.readOnly ? current : pasted;
+      previous.name = name.value;
+      if (!link.readOnly) previous.link = link.value;
+    }
+    const draft = useCurrent ? current : pasted;
     byId("homeSrcCurrent").setAttribute("aria-pressed", String(useCurrent));
     byId("homeSrcLink").setAttribute("aria-pressed", String(!useCurrent));
-    const linkInput = byId("homeLinkInput");
-    const nameInput = byId("homeNameInput");
-    if (useCurrent && state.worldLink) {
-      if (linkInput.value && linkInput.value !== formatLaunchHttps(state.worldLink)) {
-        draftLink = linkInput.value;
-      }
-      linkInput.value = formatLaunchHttps(state.worldLink);
-      if (!nameInput.value.trim() && state.world) nameInput.value = state.world;
-    } else {
-      linkInput.value = draftLink;
-    }
+    link.readOnly = useCurrent;
+    visible("homeLinkField", !useCurrent);
+    link.value = draft.link;
+    name.value = draft.name;
+    link.removeAttribute("aria-invalid");
     text("homeFormError", "");
+    if (byId("homeDialog").open) (useCurrent ? name : link).focus();
   }
 
-  function openAdd() {
-    editingHomeLink = null;
-    draftLink = "";
-    text("homeDlgTitle", state.settings?.home ? "Add home" : "Set home");
-    visible("homeSourceRow", Boolean(state.worldLink));
-    visible("homeRemoveBtn", false);
-    visible("homeActivateRow", Boolean(state.settings?.home));
+  function openHomeDialog(home) {
+    editingHomeLink = home?.link || null;
+    current = state.worldLink ? { link: formatLaunchHttps(state.worldLink), name: state.world || "" } : null;
+    pasted = { link: formatLaunchHttps(home?.link), name: home?.name || "" };
+    text("homeDlgTitle", home ? "Edit home" : state.settings?.home ? "Add home" : "Set home");
+    visible("homeSourceRow", Boolean(current));
+    visible("homeRemoveBtn", Boolean(home));
+    visible("homeActivateRow", Boolean(!home && state.settings?.home));
     byId("homeActivateBox").checked = true;
-    byId("homeLinkInput").value = "";
-    byId("homeNameInput").value = "";
-    text("homeFormError", "");
-    if (state.worldLink) setHomeSource(true);
-    else setHomeSource(false);
+    setHomeSource(Boolean(current && !home));
     showDialog("homeDialog");
-    (state.worldLink ? byId("homeNameInput") : byId("homeLinkInput")).focus();
+    byId(home || current ? "homeNameInput" : "homeLinkInput").focus();
   }
 
-  function openEdit(home) {
-    if (!home) return;
-    editingHomeLink = home.link;
-    draftLink = formatLaunchHttps(home.link);
-    text("homeDlgTitle", "Edit home");
-    visible("homeSourceRow", Boolean(state.worldLink));
-    visible("homeRemoveBtn", true);
-    visible("homeActivateRow", false);
-    byId("homeSrcCurrent").setAttribute("aria-pressed", "false");
-    byId("homeSrcLink").setAttribute("aria-pressed", "true");
-    byId("homeLinkInput").value = draftLink;
-    byId("homeNameInput").value = home.name || "";
-    text("homeFormError", "");
-    showDialog("homeDialog");
-    byId("homeNameInput").focus();
+  function openAdd() { openHomeDialog(null); }
+  function openEdit(home) { if (home) openHomeDialog(home); }
+
+  function expandHomes(expanded) {
+    visible("savedHomes", expanded);
+    byId("manageHomesBtn").setAttribute("aria-expanded", String(expanded));
   }
 
   function init() {
+    click("manageHomesBtn", () => expandHomes(byId("savedHomes").hidden));
     click("addHomeBtn", openAdd);
     click("addFirstHomeBtn", openAdd);
     click("editActiveHomeBtn", () => openEdit(state.settings?.home));
@@ -188,21 +173,20 @@ const homesUi = (() => {
     });
     click("homeSrcCurrent", () => setHomeSource(true));
     click("homeSrcLink", () => setHomeSource(false));
-    byId("homeForm").addEventListener("submit", async e => {
-      e.preventDefault();
+    formAction(byId("homeForm"), "homeFormError", fail => {
       const link = byId("homeLinkInput").value.trim();
       const name = byId("homeNameInput").value.trim();
       const action = editingHomeLink
         ? { kind: "editHome", current: editingHomeLink, link, name }
         : { kind: "addHome", link, name, activate: byId("homeActivateBox").checked };
-      const ok = await send(action, null, msg => text("homeFormError", msg));
-      if (ok) closeDialog("homeDialog");
+      return send(action, msg => fail(msg, byId("homeLinkField").hidden ? null : byId("homeLinkInput")));
     });
     click("homeRemoveBtn", async () => {
       if (!editingHomeLink) return;
-      const ok = await confirmAction("Remove saved home?", "This removes the home from your list.", "Remove");
+      const name = state.settings.homes.find(home => home.link === editingHomeLink)?.name;
+      const ok = await confirmAction("Remove saved home?", name || "This removes the home from your list.", "Remove");
       if (!ok) return;
-      if (await send({ kind: "removeSavedHome", link: editingHomeLink }, null, msg => text("homeFormError", msg))) {
+      if (await send({ kind: "removeSavedHome", link: editingHomeLink }, msg => text("homeFormError", msg))) {
         closeDialog("homeDialog");
       }
     });

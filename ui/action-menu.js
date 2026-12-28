@@ -38,7 +38,7 @@ const actionMenu = (() => {
     const fire = () => {
       state.timer = 0;
       state.next = performance.now() + 125;
-      sendParam(slot, { kind: "float", value: state.value }, true);
+      sendParam(slot, { kind: "float", value: state.value });
     };
     if (final) {
       if (state.timer) {
@@ -53,44 +53,23 @@ const actionMenu = (() => {
     }
   }
 
-  function mimeOf(base64) {
-    if (base64.startsWith("iVBOR")) return "image/png";
-    if (base64.startsWith("UklGR")) return "image/webp";
-    return "image/jpeg";
-  }
-
-  function dataUrl(slot) {
-    const raw = iconCache.get(slot);
-    return raw ? "data:" + mimeOf(raw) + ";base64," + raw : "";
-  }
-
-  function mountArt(wrap, slot, fallbackGlyph) {
-    const cached = slot !== undefined && slot !== null ? iconCache.get(slot) : undefined;
-    if (cached) {
-      const img = element("img", "wedge-art");
-      img.alt = "";
-      img.decoding = "async";
-      img.src = dataUrl(slot);
-      wrap.replaceChildren(img);
-    } else {
-      wrap.replaceChildren(glyph(fallbackGlyph));
-    }
-    if (slot !== undefined && slot !== null) {
-      let set = iconNodes.get(slot);
-      if (!set) {
-        set = new Set();
-        iconNodes.set(slot, set);
-      }
-      set.add({ wrap, fallbackGlyph });
-    }
+  function mountArt(wrap, slot, fallback) {
+    actionPuppets.mountIcon(wrap, iconCache.get(slot), fallback);
+    if (slot === undefined || slot === null) return;
+    const nodes = iconNodes.get(slot) || new Set();
+    nodes.add({ wrap, fallback });
+    iconNodes.set(slot, nodes);
   }
 
   function loadNextIcon() {
-    if (iconLoading !== undefined || !menu || byId("expressions").hidden) return;
+    if (iconLoading !== undefined || !menu || !byId("panelExpr").getClientRects().length) return;
     for (const slot of iconNodes.keys()) {
       if (!iconCache.has(slot)) {
         iconLoading = slot;
-        requestMenuIcon(slot);
+        const current = menu;
+        requestMenuIcon(slot).then(ok => {
+          if (!ok && current === menu && iconLoading === slot) iconLoading = undefined;
+        });
         return;
       }
     }
@@ -98,19 +77,9 @@ const actionMenu = (() => {
 
   function receiveIcon(slot, data) {
     if (iconLoading === slot) iconLoading = undefined;
-    if (iconCache.size >= 512) iconCache.delete(iconCache.keys().next().value);
     iconCache.set(slot, data || "");
-    const nodes = iconNodes.get(slot);
-    if (nodes && data) {
-      const src = dataUrl(slot);
-      for (const { wrap } of nodes) {
-        if (!wrap.isConnected) continue;
-        const img = element("img", "wedge-art");
-        img.alt = "";
-        img.decoding = "async";
-        img.src = src;
-        wrap.replaceChildren(img);
-      }
+    for (const { wrap, fallback } of iconNodes.get(slot) || []) {
+      if (wrap.isConnected) actionPuppets.mountIcon(wrap, data, fallback);
     }
     loadNextIcon();
   }
@@ -147,9 +116,9 @@ const actionMenu = (() => {
     const activeNow = isActive(item);
     const target = item.value ?? 1;
     if (p.value.kind === "bool") {
-      sendParam(item.param, { kind: "bool", value: !p.value.value }, false, true);
+      sendParam(item.param, { kind: "bool", value: !p.value.value });
     } else if (p.value.kind === "int") {
-      sendParam(item.param, { kind: "int", value: activeNow ? 0 : Math.round(target) }, false, true);
+      sendParam(item.param, { kind: "int", value: activeNow ? 0 : Math.round(target) });
     } else {
       sendFloat(item.param, activeNow ? 0 : target, true);
       updateLive();
@@ -162,9 +131,9 @@ const actionMenu = (() => {
     if (!p) return;
     const target = item.value ?? 1;
     if (p.value.kind === "bool") {
-      sendParam(item.param, { kind: "bool", value: pressed ? target !== 0 : false }, false, true);
+      sendParam(item.param, { kind: "bool", value: pressed ? target !== 0 : false });
     } else if (p.value.kind === "int") {
-      sendParam(item.param, { kind: "int", value: pressed ? Math.round(target) : 0 }, false, true);
+      sendParam(item.param, { kind: "int", value: pressed ? Math.round(target) : 0 });
     } else {
       sendFloat(item.param, pressed ? target : 0, true);
       updateLive();
@@ -279,6 +248,8 @@ const actionMenu = (() => {
     const angle = index * arc;
     const button = element("button", "wedge");
     button.type = "button";
+    button.tabIndex = index === 0 ? 0 : -1;
+    button.setAttribute("role", "menuitem");
     if (count > 1) button.style.clipPath = actionPuppets.sector(angle, arc);
     const content = element("span", "wedge-content");
     const [x, y] = actionPuppets.point(angle, 35);
@@ -303,7 +274,8 @@ const actionMenu = (() => {
     const item = slice.item;
     button.dataset.name = item.name;
     labelButton(button, item.name);
-    if (item.kind === "toggle") button.setAttribute("role", "switch");
+    if (item.kind === "toggle") button.setAttribute("role", "menuitemcheckbox");
+    if (item.kind === "subMenu") button.setAttribute("aria-haspopup", "menu");
     const activeNow = item.kind === "toggle" && isActive(item);
     if (item.kind === "toggle") button.setAttribute("aria-checked", String(activeNow));
 
@@ -341,7 +313,6 @@ const actionMenu = (() => {
     });
 
     if (item.kind === "subMenu") {
-      button.setAttribute("role", "menuitem");
       button.addEventListener("click", () => slice.trail ? enterTrail(item, slice.trail) : enterSubmenu(item));
     } else if (item.kind === "toggle") {
       button.dataset.paramSlot = String(item.param ?? "");
@@ -394,13 +365,18 @@ const actionMenu = (() => {
 
   function draw() {
     if (!menu) return;
-    iconNodes.clear();
     liveWedges = [];
-    liveRows = [];
-    liveRadials = [];
+    if (puppet) {
+      liveRadials = liveRadials.filter(entry => entry.slider);
+    } else {
+      iconNodes.clear();
+      liveRows = [];
+      liveRadials = [];
+    }
     axisUpdater = null;
     hoveredItem = null;
     const wheel = byId("wheel");
+    wheel.setAttribute("role", puppet ? "group" : "menu");
     const list = byId("toggles");
     const filter = byId("toggleFilter").value.trim().toLowerCase();
     const items = currentItems();
@@ -429,14 +405,12 @@ const actionMenu = (() => {
       const slices = sliceItems.map(h => ({ item: h.item, trail: h.trail }));
       wheel.replaceChildren(...slices.map((s, i) => makeWedge(s, i, slices.length)), makeCenter());
       wheel.classList.toggle("dense", slices.length >= 8);
-      list.replaceChildren(...hits.slice(0, 128).map(h => makeRow(h.item, h.trail)));
+      list.replaceChildren(...sliceItems.map(h => makeRow(h.item, h.trail)));
+      list.scrollTop = 0;
       paginate("toggle", page, Math.ceil(hits.length / perPage));
       visible("wheel", hits.length > 0);
       visible("blankWheel", !hits.length);
-      visible("noMatches", !hits.length);
       text("noToggles", "No controls match your search");
-      text("toggleHint", "");
-      text("toggleCount", hits.length + (hits.length === 1 ? " match" : " matches"));
       loadNextIcon();
       return;
     } else {
@@ -448,15 +422,12 @@ const actionMenu = (() => {
       const slices = (hasBack ? [{ back: true }] : []).concat(pageSlice.map(item => ({ item })));
       wheel.replaceChildren(...slices.map((s, i) => makeWedge(s, i, slices.length)), makeCenter());
       wheel.classList.toggle("dense", slices.length >= 8);
-      list.replaceChildren(...items.map(item => makeRow(item, [])));
+      list.replaceChildren(...pageSlice.map(item => makeRow(item, [])));
       list.scrollTop = 0;
       paginate("toggle", page, Math.ceil(items.length / perPage));
       visible("wheel", items.length > 0);
       visible("blankWheel", !items.length);
-      visible("noMatches", false);
       text("noToggles", "No controls shared");
-      text("toggleHint", "");
-      text("toggleCount", items.length + (items.length === 1 ? " item" : " items"));
     }
     loadNextIcon();
   }
@@ -469,10 +440,11 @@ const actionMenu = (() => {
         const box = byId("wheel").querySelector(".radial-puppet");
         if (box) {
           const val = Math.max(0, Math.min(1, floatOf(slot)));
+          box.setAttribute("aria-valuenow", String(Math.round(val * 100)));
           const arc = box.querySelector(".radial-arc");
           const circ = 2 * Math.PI * 42;
           arc?.setAttribute("stroke-dashoffset", (circ * (1 - val)).toFixed(2));
-          const pct = box.querySelector(".puppet-pct");
+          const pct = byId("wheel").querySelector(".puppet-pct");
           if (pct) pct.textContent = percentText(val);
         }
       }
@@ -489,17 +461,16 @@ const actionMenu = (() => {
         badge.querySelector("use")?.setAttribute("href", on ? "#glyph-vrc-play-solid" : "#glyph-vrc-play");
       }
     }
-    for (const { item, input, row, state } of liveRows) {
+    for (const { item, input, row } of liveRows) {
       const on = isActive(item);
       input.checked = on;
       input.disabled = busy;
       row.classList.toggle("on", on);
-      if (state) state.textContent = on ? "On" : "Off";
     }
     for (const entry of liveRadials) {
       if (entry.slot === draggingSlot) continue;
       const val = floatOf(entry.slot);
-      if (entry.slider && document.activeElement !== entry.slider) {
+      if (entry.slider) {
         entry.slider.value = String(Math.round(Math.max(0, Math.min(1, val)) * 100));
       }
       if (entry.pct) entry.pct.textContent = percentText(val);
@@ -507,7 +478,7 @@ const actionMenu = (() => {
     if (hoveredItem) setCenterTitle(hoveredItem.name, hintFor(hoveredItem));
   }
 
-  function open(nextMenu) {
+  function open(nextMenu, cachedIcons) {
     clearFloats();
     const prevNames = path.map(n => n.name);
     const prevPage = page;
@@ -520,6 +491,7 @@ const actionMenu = (() => {
     menu = nextMenu;
     params = (nextMenu.params || []).map(p => ({ name: p.name, value: { ...p.value } }));
     iconCache.clear();
+    for (const [slot, data] of Object.entries(cachedIcons || {})) iconCache.set(Number(slot), data);
     path = [];
     if (sameAvatar) {
       let cur = menu.items || [];
@@ -535,12 +507,18 @@ const actionMenu = (() => {
     const keptPuppet = keptPath && prevPuppet
       ? currentItems().find(n => n.name === prevPuppet.name && n.kind === prevPuppet.kind)
       : null;
-    puppet = keptPuppet ? { item: keptPuppet } : null;
+    puppet = null;
     iconLoading = undefined;
     busy = false;
     draggingSlot = -1;
     if (!sameAvatar) byId("toggleFilter").value = "";
+    const scroll = keptPath ? byId("toggles").scrollTop : 0;
     draw();
+    if (keptPath) byId("toggles").scrollTop = scroll;
+    if (keptPuppet) {
+      puppet = { item: keptPuppet };
+      draw();
+    }
   }
 
   function updateParamValues(values) {
@@ -583,7 +561,15 @@ const actionMenu = (() => {
     back: popSubmenu,
     prevPage() { if (page > 0) { page--; draw(); } },
     nextPage() { if (page + 1 < pageCount) { page++; draw(); } },
-    filter() { page = 0; draw(); },
+    filter() {
+      if (puppet) {
+        if (puppet.item.param != null) setButtonParam(puppet.item, false);
+        puppet = null;
+        draggingSlot = -1;
+      }
+      page = 0;
+      draw();
+    },
     receiveIcon,
     loadIcons: loadNextIcon,
     updateParamValues,
