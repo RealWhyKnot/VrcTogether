@@ -1,7 +1,7 @@
 use super::{
     protocol::{
         self, CONFIRM_LIMIT, Change, CompanionSignal, DURATION, Event, Feedback, INVALID,
-        Interface, Menu, Packet, Result,
+        Interface, Menu, Packet, Request, Result,
     },
     remember::Link,
     transport::{Channel, Invite, TIMEOUT},
@@ -36,12 +36,46 @@ pub(super) async fn resume(relay: &str, secret: [u8; 32], ui: &mut Interface) ->
     listen(channel, ui, true).await
 }
 
+struct PendingChange {
+    since: Instant,
+    expects_looks: bool,
+    pressed: Option<u16>,
+    release: Option<Request>,
+}
+
+impl PendingChange {
+    fn new(request: &Request) -> Self {
+        let pressed = match request.change {
+            Change::SetParam(ParamValue::Bool(true)) => Some(request.slot),
+            Change::SetParam(ParamValue::Int(value)) if value != 0 => Some(request.slot),
+            _ => None,
+        };
+        Self {
+            since: Instant::now(),
+            expects_looks: matches!(request.change, Change::SaveLook(_) | Change::DeleteLook),
+            pressed,
+            release: None,
+        }
+    }
+
+    fn queue_release(&mut self, request: Request) {
+        if self.pressed == Some(request.slot)
+            && matches!(
+                request.change,
+                Change::SetParam(ParamValue::Bool(false) | ParamValue::Int(0))
+            )
+        {
+            self.release = Some(request);
+        }
+    }
+}
+
 async fn listen(mut channel: Channel, ui: &mut Interface, mut saved: bool) -> Result<()> {
     let mut heartbeat = protocol::heartbeat();
     let mut session = None;
     let mut revision = 0u32;
     let mut deadline = Instant::now() + CONFIRM_LIMIT;
-    let mut pending = None;
+    let mut pending: Option<PendingChange> = None;
     let mut image = None;
     let mut icon = None;
     loop {
@@ -50,7 +84,7 @@ async fn listen(mut channel: Channel, ui: &mut Interface, mut saved: bool) -> Re
                 return Err(if session.is_some() { TIMEOUT } else { DECLINED }.into());
             }
             _ = heartbeat.tick() => {
-                if pending.is_some_and(|since: Instant| since.elapsed() > Duration::from_secs(40)) {
+                if pending.as_ref().is_some_and(|change| change.since.elapsed() > Duration::from_secs(40)) {
                     return Err("VRChat didn’t confirm the change. Reconnect to try again.".into());
                 }
                 channel.send(&[0]).await?;
@@ -118,7 +152,9 @@ async fn listen(mut channel: Channel, ui: &mut Interface, mut saved: bool) -> Re
                         ui.emit(Event::ParamValues { values })?;
                     }
                     Packet::Looks { looks, can_restore } if session.is_some() => {
-                        pending = None;
+                        if pending.as_ref().is_some_and(|change| change.expects_looks) {
+                            pending = None;
+                        }
                         ui.emit(Event::Looks {
                             looks,
                             can_restore,
@@ -154,7 +190,13 @@ async fn listen(mut channel: Channel, ui: &mut Interface, mut saved: bool) -> Re
                     }
                     Packet::Feedback { result } if session.is_some() => {
                         if !matches!(result, Feedback::Changing) {
-                            pending = None;
+                            let release = pending.take().and_then(|change| change.release);
+                            if matches!(result, Feedback::Updated | Feedback::Unchanged)
+                                && let Some(release) = release
+                            {
+                                release.send(&mut channel).await?;
+                                pending = Some(PendingChange::new(&release));
+                            }
                         }
                         ui.emit(Event::Feedback { result })?;
                     }
@@ -188,8 +230,13 @@ async fn listen(mut channel: Channel, ui: &mut Interface, mut saved: bool) -> Re
                     Change::SetParam(ParamValue::Float(_))
                     | Change::PushHome(_, _)
                     | Change::PushRoom(_, _) => {}
-                    _ if pending.is_some() => continue,
-                    _ => pending = Some(Instant::now()),
+                    _ => {
+                        if let Some(change) = pending.as_mut() {
+                            change.queue_release(request);
+                            continue;
+                        }
+                        pending = Some(PendingChange::new(&request));
+                    }
                 }
                 request.send(&mut channel).await?;
             }

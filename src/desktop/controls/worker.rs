@@ -194,8 +194,16 @@ impl Inner {
                         | Event::Control { .. }
                         | Event::Choose { live: true, .. }
                         | Event::End { .. }
-                ) && let Ok(inner) = controls_ref.0.lock()
+                ) && let Ok(mut inner) = controls_ref.0.lock()
                 {
+                    if matches!(event, Event::End { .. })
+                        && inner
+                            .workers
+                            .get(&emit_id)
+                            .is_some_and(|worker| Arc::ptr_eq(&worker.sharing, &active))
+                    {
+                        inner.workers.remove(&emit_id);
+                    }
                     let _ = app.emit_to(
                         EventTarget::webview_window(WINDOW),
                         "avatar-context",

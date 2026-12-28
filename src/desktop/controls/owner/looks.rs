@@ -65,9 +65,18 @@ impl Sharing {
         ui: &Interface,
         channel: Option<&mut Channel>,
     ) -> Result<()> {
+        self.send_looks(ui, channel, false).await
+    }
+
+    async fn send_looks(
+        &mut self,
+        ui: &Interface,
+        channel: Option<&mut Channel>,
+        acknowledge: bool,
+    ) -> Result<()> {
         let looks = self.looks.names(&self.snapshot.id);
         let can_restore = self.can_restore();
-        if looks == self.last_looks && can_restore == self.last_can_restore {
+        if !acknowledge && looks == self.last_looks && can_restore == self.last_can_restore {
             return Ok(());
         }
         self.last_looks = looks.clone();
@@ -96,7 +105,7 @@ impl Sharing {
             }
             return ui.error(err);
         }
-        self.publish_looks(ui, channel).await
+        self.send_looks(ui, channel, true).await
     }
 
     pub(super) async fn delete_look(
@@ -111,7 +120,7 @@ impl Sharing {
             }
             return ui.error(err);
         }
-        self.publish_looks(ui, channel).await
+        self.send_looks(ui, channel, true).await
     }
 
     pub(super) fn queue_target_map(&mut self, target: &BTreeMap<String, ParamValue>) -> bool {
