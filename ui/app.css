@@ -115,7 +115,8 @@
   border-top: 1px solid var(--rule);
   padding-top: 12px;
 }
-#importBtn, #quitBtn { padding-inline: 0; }
+#importBtn, #supportBtn, #quitBtn { padding-inline: 0; }
+#quitBtn { margin-left: auto; }
 #steamRow { flex-wrap: wrap; gap: 8px; }
 #steamRow > span { flex: 1 1 8rem; }
 #steamRow > button { margin-left: auto; }

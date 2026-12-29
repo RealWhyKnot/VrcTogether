@@ -136,6 +136,15 @@ fn shell_open(target_str: &str) -> bool {
     result.addr() > 32
 }
 
+pub const SUPPORT_URL: &str = "https://whyknot.dev/supporters";
+
+pub fn open_support() -> io::Result<()> {
+    if !shell_open(SUPPORT_URL) {
+        return Err(io::Error::other("Could not open browser."));
+    }
+    Ok(())
+}
+
 pub fn open_external(url: &Url) -> io::Result<()> {
     if url.scheme() != "https"
         || url.host_str() != Some("vrchat.com")

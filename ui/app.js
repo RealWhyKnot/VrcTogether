@@ -216,6 +216,7 @@ function bindStatic() {
   click("steamCancelBtn", () => send({ kind: "cancelSteam" }));
   click("checkUpdateBtn", () => send({ kind: "checkUpdate" }));
   click("installUpdateBtn", () => send({ kind: "installUpdate" }));
+  click("supportBtn", () => send({ kind: "openSupport" }));
   click("quitBtn", () => send({ kind: "quit" }));
 
   click("importBtn", () => {

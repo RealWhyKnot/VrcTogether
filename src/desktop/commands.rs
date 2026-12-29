@@ -112,6 +112,7 @@ pub enum Command {
     InstallUpdate,
     QueueSteam,
     CancelSteam,
+    OpenSupport,
     Quit,
 }
 
@@ -312,6 +313,9 @@ impl Controller {
                 next.pending_steam_user = Some(steam::active_user()?);
             }
             Command::CancelSteam => next.pending_steam_user = None,
+            Command::OpenSupport => {
+                return platform::open_support().map_err(|_| "Couldn’t open your browser.");
+            }
             Command::Quit => {
                 self.exit = Some(Exit::Quit);
                 return Ok(());
