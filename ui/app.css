@@ -36,9 +36,10 @@
   background: var(--primary);
 }
 .nav-item:focus-visible { outline-offset: -2px; }
-#railAccount { margin-left: auto; min-width: 0; max-width: 28%; padding-inline: 8px; }
 #navSettings { position: relative; }
-#railAccount[hidden] + #settingsAccountName[hidden] + #settingsSignOutBtn[hidden] + #navSettings { margin-left: auto; }
+#settingsAccountName[hidden] + #settingsSignOutBtn[hidden] + #navSettings { margin-left: auto; }
+#signInUpdateBtn { margin-left: auto; }
+#signInUpdateBtn[hidden] + #signInQuitBtn { margin-left: auto; }
 #navSettings svg { --symbol: 18px; }
 #navSettings[aria-current="page"] { color: var(--primary); background: var(--accent-soft); }
 .nav-dot, .status-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--mark); flex: none; }
@@ -117,9 +118,25 @@
 }
 #importBtn, #supportBtn, #quitBtn { padding-inline: 0; }
 #quitBtn { margin-left: auto; }
-#steamRow { flex-wrap: wrap; gap: 8px; }
-#steamRow > span { flex: 1 1 8rem; }
-#steamRow > button { margin-left: auto; }
+.sign-in-gate {
+  width: min(100%, 384px);
+  margin: auto;
+  padding: var(--gutter);
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.sign-in-gate h1 {
+  font-size: var(--heading);
+  font-weight: 700;
+}
+.sign-in-gate .dlg-body {
+  padding: 0;
+}
+
+#steamRow, #steamStatusRow { flex-wrap: wrap; gap: 8px; }
+#steamRow > span, #steamStatusRow > span { flex: 1 1 8rem; white-space: normal; overflow-wrap: anywhere; }
+#steamRow > button, #steamStatusRow > button { margin-left: auto; }
 #updateStatus { font-size: var(--small); color: var(--muted); padding-block: 8px; }
 #updateStatus:empty { display: none; }
 #updatesGroup .settings-row { margin-top: 4px; }
@@ -202,8 +219,6 @@
 @media (max-width: 360px) {
   .topbar { gap: 12px; }
   .topbar img { display: none; }
-  #railAccount { padding: 0; width: var(--compact); }
-  #railAccount span { display: none; }
   .settings-foot { flex-wrap: wrap; gap: 8px; }
   #settingsAccountName { display: none; }
   #settingsSignOutBtn { margin-left: auto; }

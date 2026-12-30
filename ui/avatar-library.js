@@ -92,6 +92,7 @@ const avatarLibrary = (() => {
 
   function categoryLabel(item) {
     if (item.public) return "Public";
+    if (item.favorite) return "Favorited";
     return item.purchased ? "Purchased" : "Uploaded";
   }
 
@@ -113,16 +114,16 @@ const avatarLibrary = (() => {
     const category = byId("avatarCat").value;
     const query = byId("avatarSearch").value.trim().toLowerCase();
     const slots = [];
-    const counts = { uploads: 0, purchases: 0, public: 0 };
+    const counts = { uploads: 0, purchases: 0, favorites: 0, public: 0 };
     menu.avatars.forEach((item, slot) => {
-      const key = item.public ? "public" : item.purchased ? "purchases" : "uploads";
+      const key = item.public ? "public" : item.favorite ? "favorites" : item.purchased ? "purchases" : "uploads";
       counts[key]++;
       if ((category === "all" || category === key) && (!query || item.name.toLowerCase().includes(query))) {
         slots.push(slot);
       }
     });
-    const categories = ["All", "Uploaded", "Purchased", "Public"];
-    const totals = [menu.avatars.length, counts.uploads, counts.purchases, counts.public];
+    const categories = ["All", "Uploaded", "Purchased", "Favorited", "Public"];
+    const totals = [menu.avatars.length, counts.uploads, counts.purchases, counts.favorites, counts.public];
     Array.from(byId("avatarCat").options).forEach((option, i) => {
       const label = `${categories[i]} (${totals[i]})`;
       if (option.textContent !== label) option.textContent = label;

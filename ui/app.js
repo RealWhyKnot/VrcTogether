@@ -53,6 +53,15 @@ function confirmAction(title, body, okLabel = "Confirm", destructive = true) {
 }
 
 function setView(name) {
+  const signedIn = Boolean(state.account);
+  if (!signedIn) {
+    visible("viewSignIn", true);
+    visible("viewPlay", false);
+    visible("viewAvatars", false);
+    visible("viewSettings", false);
+    renderAccount(state);
+    return;
+  }
   const s = state.settings || {};
   const hasPlay = Boolean(s.partyEnabled || s.homeEnabled);
   const hasAvatars = Boolean(s.avatarsEnabled);
@@ -61,6 +70,7 @@ function setView(name) {
   if (target === "avatars" && !hasAvatars) target = hasPlay ? "play" : "settings";
   currentView = target;
 
+  visible("viewSignIn", false);
   visible("viewPlay", target === "play");
   visible("viewAvatars", target === "avatars");
   visible("viewSettings", target === "settings");
@@ -101,13 +111,23 @@ async function dispatchAction(action, onError) {
 }
 
 function renderAccount(s) {
-  const showSignOut = Boolean(s.account && currentView === "settings");
-  visible("railAccount", !s.account);
+  const signedIn = Boolean(s.account);
+  const showSignOut = Boolean(signedIn && currentView === "settings");
+  const cfg = s.settings || {};
+  visible("navPlay", signedIn && Boolean(cfg.partyEnabled || cfg.homeEnabled));
+  visible("navAvatars", signedIn && Boolean(cfg.avatarsEnabled));
+  visible("navSettings", signedIn);
   visible("settingsAccountName", showSignOut);
   text("settingsAccountName", s.account || "");
   visible("settingsSignOutBtn", showSignOut);
   byId("settingsSignOutBtn").disabled = Boolean(s.signingOut);
   byId("navSettings").title = s.account ? `Settings · ${s.account}` : "Settings";
+  const updReady = Boolean(s.update?.ready);
+  visible("signInUpdateBtn", !signedIn && updReady);
+  if (updReady) {
+    byId("signInUpdateBtn").disabled = Boolean(s.running || s.steamBusy);
+  }
+  visible("signInQuitBtn", !signedIn);
 }
 
 function renderSettings(s) {
@@ -116,6 +136,9 @@ function renderSettings(s) {
   byId("swFeatHomes").checked = Boolean(cfg.homeEnabled);
   byId("swFeatAvatars").checked = Boolean(cfg.avatarsEnabled);
 
+  const launchQueued = s.pendingSteamLaunch !== null && s.pendingSteamLaunch !== undefined;
+  byId("swLaunchWithGame").checked = launchQueued ? Boolean(s.pendingSteamLaunch) : Boolean(s.launchWithGame);
+  byId("swLaunchWithGame").disabled = Boolean(s.steamBusy);
   byId("swStartup").checked = Boolean(s.startup);
   byId("swShowLaunch").checked = Boolean(cfg.showOnLaunch);
 
@@ -126,11 +149,12 @@ function renderSettings(s) {
   visible("homeSwitches", home);
   visible("steamRow", home);
   const pendingSteam = Boolean(cfg.pendingSteamUser);
-  text("steamStatus", s.steamMessage?.text || (pendingSteam ? "Waiting for Steam to close…" : "Steam launch"));
-  byId("steamRow").classList.toggle("error", Boolean(s.steamMessage?.error));
-  visible("steamQueueBtn", !pendingSteam);
+  const statusText = s.steamMessage?.text || (pendingSteam ? "Waiting for Steam to close…" : "");
+  visible("steamStatusRow", Boolean(statusText || pendingSteam));
+  text("steamStatus", statusText);
+  byId("steamStatusRow").classList.toggle("error", Boolean(s.steamMessage?.error));
   visible("steamCancelBtn", pendingSteam);
-  byId("steamQueueBtn").disabled = Boolean(!cfg.home || s.steamBusy);
+  byId("steamQueueBtn").disabled = Boolean(!cfg.home || s.steamBusy || s.pendingSteamHome);
   byId("steamQueueBtn").title = cfg.home
     ? "Start VRChat in your active home when launching from Steam"
     : "Save a home first";
@@ -154,13 +178,17 @@ function renderSettings(s) {
 }
 
 function render(next) {
+  const hadAccount = Boolean(state.account);
   state = next;
   const cfg = next.settings || {};
+  const signedIn = Boolean(next.account);
 
-  visible("navPlay", Boolean(cfg.partyEnabled || cfg.homeEnabled));
-  visible("navAvatars", Boolean(cfg.avatarsEnabled));
-  const bothPlayOff = !cfg.partyEnabled && !cfg.homeEnabled;
-  renderAccount(next);
+  if (!signedIn) {
+    for (const dlg of document.querySelectorAll("dialog[open]")) {
+      if (hadAccount || dlg.id !== "confirmDialog") closeDialog(dlg.id);
+    }
+    if (hadAccount && confirmResolve) confirmResolve(false);
+  }
 
   visible("configBanner", Boolean(next.configError));
   text("configError", next.configError || "");
@@ -172,22 +200,36 @@ function render(next) {
     lastNotice = notice;
   }
 
+  renderLogin(next);
+  if (!signedIn) {
+    visible("queueBanner", false);
+    setView(currentView);
+    return;
+  }
+
+  const bothPlayOff = !cfg.partyEnabled && !cfg.homeEnabled;
   homesUi.renderWorldBar(next);
   partyUi.renderRoster(next);
   partyUi.renderPicker(next);
   homesUi.renderHomes(next, avatarsUi.context());
   renderSettings(next);
-  renderLogin(next);
 
-  if (currentView === "play" && bothPlayOff) setView(cfg.avatarsEnabled ? "avatars" : "settings");
-  if (currentView === "avatars" && !cfg.avatarsEnabled) setView(bothPlayOff ? "settings" : "play");
+  if (!hadAccount) {
+    setView(currentView);
+    if (cfg.avatarsEnabled) avatarsUi.sendCtrl({ kind: "status" });
+  } else {
+    renderAccount(next);
+    if (currentView === "play" && bothPlayOff) setView(cfg.avatarsEnabled ? "avatars" : "settings");
+    if (currentView === "avatars" && !cfg.avatarsEnabled) setView(bothPlayOff ? "settings" : "play");
+  }
 }
 
 function bindStatic() {
   click("navPlay", () => setView("play"));
   click("navAvatars", () => setView("avatars"));
   click("navSettings", () => setView(currentView === "settings" ? "play" : "settings"));
-  click("railAccount", () => openLogin());
+  click("signInQuitBtn", () => send({ kind: "quit" }));
+  click("signInUpdateBtn", () => send({ kind: "installUpdate" }));
   click("feedbackDismiss", () => showFeedback(""));
   click("repairBtn", async () => {
     if (await confirmAction("Reset settings?", "This replaces your unreadable settings file.", "Repair")) {
@@ -199,12 +241,26 @@ function bindStatic() {
   byId("swFeatParty").addEventListener("change", e => send({ kind: "switch", flag: "partyEnabled", enabled: e.target.checked }));
   byId("swFeatHomes").addEventListener("change", e => send({ kind: "switch", flag: "homeEnabled", enabled: e.target.checked }));
   byId("swFeatAvatars").addEventListener("change", e => send({ kind: "switch", flag: "avatarsEnabled", enabled: e.target.checked }));
+  byId("swLaunchWithGame").addEventListener("change", async e => {
+    const enabled = e.target.checked;
+    const title = enabled ? "Launch with VRChat?" : "Stop launching with VRChat?";
+    const body = enabled
+      ? "Steam will restart once games close so VRC Together starts with VRChat and exits when it closes."
+      : "Steam will restart once games close to remove VRC Together from VRChat’s launch options.";
+    const okLabel = enabled ? "Enable" : "Remove";
+    if (!await confirmAction(title, body, okLabel, false)) {
+      renderSettings(state);
+      return;
+    }
+    const ok = await send({ kind: "setLaunchWithGame", enabled });
+    if (!ok) renderSettings(state);
+  });
   byId("swStartup").addEventListener("change", e => send({ kind: "switch", flag: "startWithWindows", enabled: e.target.checked }));
   byId("swShowLaunch").addEventListener("change", e => send({ kind: "switch", flag: "showOnLaunch", enabled: e.target.checked }));
   byId("swAutoUpdate").addEventListener("change", e => send({ kind: "switch", flag: "autoUpdates", enabled: e.target.checked }));
   click("steamQueueBtn", async () => {
     const home = state.settings?.home;
-    if (!home || state.steamBusy || state.settings.pendingSteamUser) return;
+    if (!home || state.steamBusy || state.pendingSteamHome) return;
     const room = home.name || "your active home";
     if (!await confirmAction("Change Steam launch option?", `Steam will restart to make ${room} your starting room in VRChat.`, "Set to home", false)) return;
     if (!state.settings?.homeEnabled || home.link !== state.settings.home?.link) {
@@ -290,6 +346,7 @@ async function boot() {
   initSignIn();
   partyUi.init();
   homesUi.init();
+  oscControls.init();
   avatarsUi.init();
 
   const tauri = window.__TAURI__;
@@ -302,11 +359,7 @@ async function boot() {
     });
   }
   render(state);
-  const initCalls = [send({ kind: "snapshot" })];
-  if (state.settings?.avatarsEnabled) {
-    initCalls.push(avatarsUi.sendCtrl({ kind: "status" }));
-  }
-  await Promise.all(initCalls);
+  await send({ kind: "snapshot" });
 }
 
 boot();

@@ -6,25 +6,25 @@ const verificationLabels = {
   otp: "Recovery code"
 };
 
-let loginReturn;
 let wantsQr = false;
+let qrDrawn = false;
 let verificationMethod = null;
 let loginAttempt = null;
 let loginFailure = "";
+let wasSignedIn = null;
 
 async function submitLogin(action) {
-  const dialog = byId("login");
-  if (loginAttempt || !dialog.open) return;
+  if (loginAttempt || state.account) return;
   const attempt = Symbol();
   loginAttempt = attempt;
   loginFailure = "";
   renderLogin(state);
   await send(action, message => {
-    if (dialog.open && loginAttempt === attempt) loginFailure = message;
+    if (!state.account && loginAttempt === attempt) loginFailure = message;
   });
   if (loginAttempt === attempt) {
     loginAttempt = null;
-    if (dialog.open) renderLogin(state);
+    if (!state.account) renderLogin(state);
   }
 }
 
@@ -41,28 +41,11 @@ function clearSecrets() {
   byId("loginPass").value = "";
   byId("twoFactorCode").value = "";
   text("code", "");
-  const canvas = byId("qr");
-  canvas.getContext("2d").clearRect(0, 0, canvas.width, canvas.height);
-}
-
-function openLogin(onReturn) {
-  if (state.account || byId("login").open) return;
-  if (wantsQr || verificationMethod || loginAttempt) cancelLogin();
-  loginFailure = "";
-  loginReturn = onReturn;
-  wantsQr = false;
-  verificationMethod = null;
-  clearSecrets();
-  byId("loginUser").value = "";
-  for (const id of ["loginUser", "loginPass", "twoFactorCode"]) {
-    byId(id).removeAttribute("aria-invalid");
+  if (qrDrawn) {
+    qrDrawn = false;
+    const canvas = byId("qr");
+    canvas.getContext("2d").clearRect(0, 0, canvas.width, canvas.height);
   }
-  text("loginError", "");
-  text("twoFactorError", "");
-  renderLogin(state);
-  showDialog("login");
-  if (state.twoFactor?.length) byId("twoFactorCode").focus();
-  else if (!state.approval) byId("loginUser").focus();
 }
 
 function displayCode(data) {
@@ -82,6 +65,7 @@ function displayCode(data) {
       ctx.fillRect(inset + (i % width) * scale, inset + Math.floor(i / width) * scale, scale, scale);
     }
   });
+  qrDrawn = true;
   text("code", userCode);
 }
 
@@ -110,17 +94,33 @@ function showVerification(methods, working) {
 }
 
 function renderLogin(next) {
-  const dialog = byId("login");
-  if (next.account) {
-    if (dialog.open) {
-      const done = loginReturn;
-      loginReturn = undefined;
-      closeDialog("login");
+  const signedIn = Boolean(next.account);
+  if (signedIn) {
+    if (wasSignedIn === false) {
+      wantsQr = false;
+      verificationMethod = null;
+      loginAttempt = null;
+      loginFailure = "";
       clearSecrets();
-      done?.();
     }
+    wasSignedIn = true;
     return;
   }
+  const justSignedOut = wasSignedIn === true;
+  wasSignedIn = false;
+  if (justSignedOut) {
+    wantsQr = false;
+    verificationMethod = null;
+    loginAttempt = null;
+    loginFailure = "";
+    clearSecrets();
+    for (const id of ["loginUser", "loginPass", "twoFactorCode"]) {
+      byId(id).removeAttribute("aria-invalid");
+    }
+    text("loginError", "");
+    text("twoFactorError", "");
+  }
+
   const twoFactor = next.twoFactor?.length ? next.twoFactor : null;
   const approval = next.approval || null;
   const qrMode = !twoFactor && (wantsQr || Boolean(approval));
@@ -130,6 +130,7 @@ function renderLogin(next) {
 
   const working = Boolean(next.authBusy || loginAttempt);
   const error = loginFailure || (working ? "" : next.accountError || "");
+  const gate = byId("viewSignIn");
   if (twoFactor) {
     revealPassword(false);
     byId("loginPass").value = "";
@@ -142,7 +143,7 @@ function renderLogin(next) {
     visible("openBrowser", Boolean(approval));
     visible("retryQr", failed);
     if (approval) displayCode(approval);
-    if (dialog.open && (!dialog.contains(document.activeElement) || document.activeElement.closest("[hidden]"))) {
+    if (!gate.hidden && (!gate.contains(document.activeElement) || document.activeElement.closest("[hidden]"))) {
       byId("usePassword").focus();
     }
   } else {
@@ -151,18 +152,7 @@ function renderLogin(next) {
     byId("useQr").disabled = working;
     control("loginSubmit", working ? "Signing in…" : "Sign in", working);
     text("loginError", error);
-  }
-}
-
-function cancelLogin() {
-  const pending = loginAttempt;
-  loginAttempt = null;
-  loginFailure = "";
-  wantsQr = false;
-  verificationMethod = null;
-  clearSecrets();
-  if (pending || state.authBusy || state.twoFactor?.length || state.approval || state.accountError) {
-    send({ kind: "cancelSignIn" }).catch(() => {});
+    if (justSignedOut && !gate.hidden) byId("loginUser").focus();
   }
 }
 
@@ -183,15 +173,13 @@ function initSignIn() {
   click("useQr", requestCode);
   click("retryQr", requestCode);
   const usePassword = async () => {
-    const dialog = byId("login");
-    const session = dialog.session;
     wantsQr = false;
     verificationMethod = null;
     loginAttempt = null;
     loginFailure = "";
     clearSecrets();
     await send({ kind: "cancelSignIn" });
-    if (dialog.open && dialog.session === session) {
+    if (!state.account) {
       renderLogin(state);
       byId("loginUser").focus();
     }
@@ -241,11 +229,5 @@ function initSignIn() {
     byId("twoFactorCode").removeAttribute("aria-invalid");
     text("twoFactorError", "");
     await submitLogin({ kind: "verifyTwoFactor", method: verificationMethod, code });
-  });
-  byId("login").addEventListener("close", () => {
-    if (byId("login").open) return;
-    byId("login").returnValue = "";
-    if (!state.account) cancelLogin();
-    loginReturn = undefined;
   });
 }

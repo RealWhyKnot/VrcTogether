@@ -24,16 +24,20 @@ function requestMenuIcon(slot) {
 
 const avatarsUi = (() => {
   let ctx = null;
-  let contextVersion = 0;
+  let ctrlInvokeId = 0;
+  let ctrlQueue = Promise.resolve();
   let activeSubtab = "expr";
+  let subtabPinned = false;
   let listOpen = null;
   let currentRev = 0;
   let ownerDraft = null;
+  let confirmedDraft = null;
   let guestMenu = null;
   let looks = [];
   let canRestore = false;
   let applying = false;
-  const tabs = { expr: "tabExpr", lib: "tabLib", access: "tabAccess" };
+  let liveApplyPending = false;
+  const tabs = { access: "tabAccess", expr: "tabExpr", osc: "tabOsc", lib: "tabLib" };
   const feedbackText = {
     updated: "Updated", changing: "Changing avatar…", unchanged: "No change", wait: "Busy, try again",
     switched: "Switched avatar", notPublic: "Avatar isn’t public", alreadyListed: "Already listed",
@@ -43,6 +47,7 @@ const avatarsUi = (() => {
   function panelState() {
     return {
       ownerDraft, guestMenu, applying, looks, canRestore, currentRev, sendAction,
+      onLiveChange: scheduleLiveApply,
       remembered: Boolean(ctx?.links?.some(link => link.id === ctx.activeId)),
       liveMode: Boolean(guestMenu || ownerDraft?.live)
     };
@@ -53,17 +58,25 @@ const avatarsUi = (() => {
     visible("avatarsError", Boolean(message));
   }
 
-  async function sendCtrl(command, fail = showError) {
-    if (!window.__TAURI__?.core?.invoke) return null;
-    const version = command.kind === "send" ? contextVersion : ++contextVersion;
+  async function invokeCtrl(command, fail) {
+    const id = command.kind === "send" ? ctrlInvokeId : ++ctrlInvokeId;
     try {
       const next = await window.__TAURI__.core.invoke("avatar_controls", { epoch: ctx?.epoch ?? 0, command });
-      if (next && command.kind !== "send" && version === contextVersion) applyContext(next);
+      if (next && command.kind !== "send" && id === ctrlInvokeId) applyContext(next);
       return next;
     } catch (error) {
-      if (version === contextVersion) fail(typeof error === "string" ? error : "Couldn’t complete action.");
+      if (id === ctrlInvokeId) fail(typeof error === "string" ? error : "Couldn’t complete action.");
       return null;
     }
+  }
+
+  function sendCtrl(command, fail = showError) {
+    if (!window.__TAURI__?.core?.invoke) return Promise.resolve(null);
+    if (command.kind === "send") return invokeCtrl(command, fail);
+    const task = () => invokeCtrl(command, fail);
+    const next = ctrlQueue.then(task, task);
+    ctrlQueue = next.catch(() => {});
+    return next;
   }
 
   async function sendAction(action, fail) {
@@ -80,8 +93,11 @@ const avatarsUi = (() => {
     if (open && focus) byId("toggleFilter").focus();
   }
 
-  function selectSubtab(tab) {
-    if (byId(tabs[tab]).hidden) tab = "expr";
+  function selectSubtab(tab, userPicked = false) {
+    if (userPicked) subtabPinned = true;
+    if (byId(tabs[tab]).hidden) {
+      tab = ["access", "expr", "osc", "lib"].find(name => !byId(tabs[name]).hidden) || "expr";
+    }
     activeSubtab = tab;
     for (const [name, id] of Object.entries(tabs)) {
       const button = byId(id);
@@ -90,6 +106,7 @@ const avatarsUi = (() => {
       visible(button.getAttribute("aria-controls"), name === tab);
     }
     visible("listBtn", tab === "expr");
+    if (tab !== "osc") oscControls.releaseMovement(true);
     if (tab === "lib") avatarLibrary.loadNext();
     if (tab === "expr" && actionMenu.active()) actionMenu.loadIcons();
   }
@@ -103,20 +120,31 @@ const avatarsUi = (() => {
     visible("avatarsEmpty", !session && !standby);
     visible("avatarsStandby", !session && standby);
     visible("avatarsWorkspace", session);
-    visible("avatarTabs", session && Boolean(ownerDraft || guestMenu?.avatars?.length || guestMenu?.canAdd || guestMenu?.avatarsPending));
+    const hasOsc = Boolean(guestMenu && oscControls.hasAny(guestMenu.osc));
+    const hasLib = Boolean(guestMenu?.avatars?.length || guestMenu?.canAdd || guestMenu?.avatarsPending);
+    const hasExpr = Boolean(ownerDraft || guestMenu?.toggles?.length || guestMenu?.expressionMenu?.items?.length || (!hasOsc && !hasLib));
+    const tabCount = Number(Boolean(ownerDraft)) + Number(hasExpr) + Number(hasOsc) + Number(hasLib);
+    visible("avatarTabs", session && tabCount > 1);
     visible("listBtn", session && activeSubtab === "expr");
     if (!session) {
       if (standby) avatarLinks.renderStandby(ctx);
       return;
     }
     visible("tabAccess", Boolean(ownerDraft));
-    visible("tabLib", Boolean(guestMenu?.avatars?.length || guestMenu?.canAdd || guestMenu?.avatarsPending));
-    visible("ownerApplyBtn", Boolean(ownerDraft));
+    visible("tabExpr", hasExpr);
+    visible("tabOsc", hasOsc);
+    visible("tabLib", hasLib);
+    visible("ownerApplyBtn", Boolean(ownerDraft && !ownerDraft.live));
     visible("ownerCancelBtn", Boolean(ownerDraft && !ownerDraft.live));
     if (listOpen === null) setList(Boolean(ownerDraft && !ownerDraft.live));
-    if (ownerDraft) {
-      const label = activeLink?.editing ? "Save changes" : ownerDraft.live ? "Apply changes" : "Create invite";
+    if (ownerDraft && !ownerDraft.live) {
+      const label = activeLink?.editing ? "Save changes" : "Create invite";
       text("ownerApplyBtn", label);
+    }
+    if (!subtabPinned) {
+      if (ownerDraft) activeSubtab = "access";
+      else if (guestMenu && !hasExpr && hasOsc) activeSubtab = "osc";
+      else activeSubtab = "expr";
     }
     selectSubtab(activeSubtab);
   }
@@ -124,9 +152,10 @@ const avatarsUi = (() => {
   function clearSession() {
     actionMenu.reset();
     avatarLibrary.reset();
-    ownerDraft = guestMenu = null;
+    oscControls.reset();
+    ownerDraft = confirmedDraft = guestMenu = null;
     currentRev = 0;
-    canRestore = applying = false;
+    canRestore = applying = liveApplyPending = false;
     looks = [];
     byId("toggleFilter").value = "";
     byId("pubInput").value = "";
@@ -136,6 +165,7 @@ const avatarsUi = (() => {
     for (const id of ["lookDialog", "guestPublicDialog"]) closeDialog(id);
     text("avatarFeedback", "");
     activeSubtab = "expr";
+    subtabPinned = false;
     listOpen = null;
   }
 
@@ -143,7 +173,10 @@ const avatarsUi = (() => {
     const ps = panelState();
     avatarPanels.renderLooks(ps);
     if (ownerDraft) avatarPanels.renderAccess(ps);
-    if (guestMenu) avatarLibrary.update(guestMenu, currentRev, cached?.previews);
+    if (guestMenu) {
+      avatarLibrary.update(guestMenu, currentRev, cached?.previews);
+      oscControls.render(guestMenu);
+    }
     if (cached?.icons) ps.cachedIcons = cached.icons;
     avatarPanels.renderExpressions(ps, restart);
     renderWorkspace();
@@ -159,16 +192,18 @@ const avatarsUi = (() => {
     } else if (cached.phase === "confirm" && cached.confirmNumber) {
       avatarLinks.confirm(ctx.activeId, cached.confirmNumber, cached.confirmOwner, cached.confirmRemember);
     }
-    if (cached.choose) ownerDraft = structuredClone(cached.choose);
-    else if (cached.menu) guestMenu = structuredClone(cached.menu);
+    if (cached.choose) {
+      confirmedDraft = structuredClone(cached.choose);
+      ownerDraft = structuredClone(cached.choose);
+    } else if (cached.menu) guestMenu = structuredClone(cached.menu);
     if (ownerDraft || guestMenu) renderControls(true, cached);
     else renderWorkspace();
   }
 
-  function applyContext(next, fromPush = false) {
-    if (fromPush) contextVersion++;
+  function applyContext(next, _fromPush = false) {
+    if (typeof next.seq === "number" && typeof ctx?.seq === "number" && next.seq < ctx.seq) return;
     const changed = ctx?.activeId !== next.activeId;
-    const lost = !next.cached || next.cached.phase === "idle";
+    const lost = !next.cached || !next.cached.phase || next.cached.phase === "idle";
     if (changed || (lost && (ownerDraft || guestMenu))) {
       if (!next.draftActive && ctx?.draftActive && byId("pairChoose").hidden) avatarLinks.finishPair();
       clearSession();
@@ -207,27 +242,38 @@ const avatarsUi = (() => {
         break;
       case "choose": {
         if (ev.live) avatarLinks.finishPair();
+        confirmedDraft = structuredClone(ev);
         const restart = ev.avatar !== ownerDraft?.avatar;
         if (restart) byId("toggleFilter").value = "";
-        if (!restart && !applying && !ev.live && !ownerDraft.live) {
+        if (!restart && ownerDraft && ((!applying && !ev.live && !ownerDraft.live) || (liveApplyPending && ev.live && ownerDraft.live))) {
           const selected = new Set(ownerDraft.selected);
           ownerDraft.toggles = ev.toggles;
           ownerDraft.items = ev.items;
+          ownerDraft.live = ev.live;
           ownerDraft.selected = ev.toggles.map(([name]) => name).filter(name => ownerDraft.allToggles || selected.has(name));
         } else {
-          ownerDraft = ev;
+          ownerDraft = structuredClone(ev);
         }
         applying = false;
         currentRev = ev.revision;
         guestMenu = null;
         text("avatarFeedback", "");
         renderControls(restart);
+        if (liveApplyPending && ownerDraft?.live) {
+          liveApplyPending = false;
+          submitOwnerDraft();
+        }
         break;
       }
       case "publicList":
         currentRev = ev.revision;
+        if (confirmedDraft) {
+          confirmedDraft.items = structuredClone(ev.items);
+          confirmedDraft.revision = ev.revision;
+        }
         if (ownerDraft) {
           ownerDraft.items = ev.items;
+          ownerDraft.revision = ev.revision;
           avatarPanels.renderAccess(panelState());
           avatarPanels.renderLooks(panelState());
         }
@@ -250,13 +296,28 @@ const avatarsUi = (() => {
       case "values": {
         const active = ownerDraft || guestMenu;
         if (active) {
-          ev.values.forEach((value, i) => { if (active.toggles[i]) active.toggles[i][1] = value; });
+          ev.values.forEach((value, i) => {
+            if (active.toggles[i]) active.toggles[i][1] = value;
+            if (confirmedDraft?.toggles[i]) confirmedDraft.toggles[i][1] = value;
+          });
           if (guestMenu && !actionMenu.active()) avatarPanels.renderFlat(panelState());
         }
         break;
       }
       case "paramValues":
         actionMenu.updateParamValues(ev.values);
+        break;
+      case "height":
+        if (guestMenu) {
+          guestMenu.height = ev.height;
+          oscControls.updateHeight(ev.height);
+        }
+        break;
+      case "camera":
+        if (guestMenu) {
+          guestMenu.camera = ev.camera;
+          oscControls.updateCamera(ev.camera);
+        }
         break;
       case "looks":
         if (ev.revision !== undefined && ev.revision !== currentRev) return;
@@ -274,12 +335,21 @@ const avatarsUi = (() => {
       case "menuIcon":
         if (ev.revision === currentRev) actionMenu.receiveIcon(ev.slot, ev.data);
         break;
-      case "error":
+      case "error": {
+        const wasApplying = applying;
         applying = false;
-        if (ownerDraft) avatarPanels.renderFlat(panelState());
         text("avatarFeedback", "");
-        showError(ev.message);
+        if (liveApplyPending && ownerDraft?.live) {
+          liveApplyPending = false;
+          submitOwnerDraft();
+        } else {
+          liveApplyPending = false;
+          if (wasApplying && ownerDraft?.live) rollbackLiveDraft();
+          else if (ownerDraft) avatarPanels.renderFlat(panelState());
+          showError(ev.message);
+        }
         break;
+      }
       case "end":
         avatarLinks.finishPair();
         clearSession();
@@ -290,22 +360,55 @@ const avatarsUi = (() => {
     }
   }
 
-  function bindOwnerActions() {
-    click("ownerApplyBtn", async () => {
-      if (!ownerDraft || applying) return;
-      const draft = ownerDraft;
-      applying = true;
-      byId("ownerApplyBtn").disabled = true;
-      showError("");
-      const ok = await sendAction({
-        kind: "share", selection: draft.selected, allToggles: draft.allToggles, avatars: draft.avatars,
-        public: draft.public, revision: currentRev
-      });
-      if (!ok && ownerDraft === draft) {
-        applying = false;
-        avatarPanels.renderFlat(panelState());
-      }
+  function rollbackLiveDraft() {
+    if (!ownerDraft?.live || !confirmedDraft) return false;
+    ownerDraft = structuredClone(confirmedDraft);
+    avatarPanels.renderAccess(panelState());
+    avatarPanels.renderFlat(panelState());
+    return true;
+  }
+
+  async function submitOwnerDraft() {
+    if (!ownerDraft || applying) return;
+    const draft = ownerDraft;
+    applying = true;
+    byId("ownerApplyBtn").disabled = true;
+    showError("");
+    const osc = draft.osc || { height: false, chatbox: false, movement: false, voice: false, camera: false };
+    const ok = await sendAction({
+      kind: "share",
+      selection: draft.selected,
+      allToggles: draft.allToggles,
+      avatars: draft.avatars,
+      public: draft.public,
+      osc,
+      revision: currentRev
     });
+    if (!ok && ownerDraft === draft) {
+      applying = false;
+      liveApplyPending = false;
+      if (!rollbackLiveDraft()) avatarPanels.renderFlat(panelState());
+    }
+  }
+
+  function scheduleLiveApply() {
+    if (!ownerDraft?.live) return;
+    if (applying) {
+      liveApplyPending = true;
+      return;
+    }
+    submitOwnerDraft();
+  }
+
+  function ensureDraftOsc() {
+    if (!ownerDraft.osc) {
+      ownerDraft.osc = { height: false, chatbox: false, movement: false, voice: false, camera: false };
+    }
+    return ownerDraft.osc;
+  }
+
+  function bindOwnerActions() {
+    click("ownerApplyBtn", () => submitOwnerDraft());
     click("ownerCancelBtn", () => {
       if (ownerDraft && ctx?.activeId) sendCtrl({ kind: "stop", id: ctx.activeId });
     });
@@ -322,17 +425,22 @@ const avatarsUi = (() => {
       }
       ownerDraft.selected = [...selected];
       avatarPanels.renderFlat(panelState());
+      scheduleLiveApply();
     });
     byId("allowAllToggles").addEventListener("change", e => {
       if (!ownerDraft) return;
       ownerDraft.allToggles = e.target.checked;
       if (e.target.checked) ownerDraft.selected = ownerDraft.toggles.map(([name]) => name);
+      avatarPanels.renderAccess(panelState());
       avatarPanels.renderFlat(panelState());
+      scheduleLiveApply();
     });
     byId("allowOwned").addEventListener("change", e => {
       if (!ownerDraft) return;
       ownerDraft.avatars = e.target.checked;
+      avatarPanels.renderAccess(panelState());
       avatarPanels.renderFlat(panelState());
+      scheduleLiveApply();
     });
     for (const id of ["allowPublic", "allowPublicAdd"]) byId(id).addEventListener("change", () => {
       if (!ownerDraft) return;
@@ -340,7 +448,56 @@ const avatarsUi = (() => {
       if (!share) byId("allowPublicAdd").checked = false;
       ownerDraft.public = { share, add: share && byId("allowPublicAdd").checked };
       visible("allowPublicAddRow", share);
+      avatarPanels.renderAccess(panelState());
       avatarPanels.renderFlat(panelState());
+      scheduleLiveApply();
+    });
+    const oscMap = [
+      ["allowHeight", "height"],
+      ["allowChatbox", "chatbox"],
+      ["allowMovement", "movement"],
+      ["allowVoice", "voice"],
+      ["allowCamera", "camera"]
+    ];
+    for (const [id, key] of oscMap) {
+      byId(id).addEventListener("change", e => {
+        if (!ownerDraft) return;
+        ensureDraftOsc()[key] = e.target.checked;
+        avatarPanels.renderAccess(panelState());
+        avatarPanels.renderFlat(panelState());
+        scheduleLiveApply();
+      });
+    }
+    click("quickAvatarsExprBtn", () => {
+      if (!ownerDraft) return;
+      const on = Boolean(
+        ownerDraft.allToggles && ownerDraft.avatars && ownerDraft.public?.share && ownerDraft.public?.add
+      );
+      const enable = !on;
+      ownerDraft.allToggles = enable;
+      ownerDraft.selected = enable ? ownerDraft.toggles.map(([name]) => name) : [];
+      ownerDraft.avatars = enable;
+      ownerDraft.public = { share: enable, add: enable };
+      avatarPanels.renderAccess(panelState());
+      avatarPanels.renderFlat(panelState());
+      scheduleLiveApply();
+    });
+    click("toggleAllAccessBtn", () => {
+      if (!ownerDraft) return;
+      const osc = ensureDraftOsc();
+      const allOn = Boolean(
+        ownerDraft.allToggles && ownerDraft.avatars && ownerDraft.public?.share && ownerDraft.public?.add
+        && osc.height && osc.chatbox && osc.movement && osc.voice && osc.camera
+      );
+      const enable = !allOn;
+      ownerDraft.allToggles = enable;
+      ownerDraft.selected = enable ? ownerDraft.toggles.map(([name]) => name) : [];
+      ownerDraft.avatars = enable;
+      ownerDraft.public = { share: enable, add: enable };
+      ownerDraft.osc = { height: enable, chatbox: enable, movement: enable, voice: enable, camera: enable };
+      avatarPanels.renderAccess(panelState());
+      avatarPanels.renderFlat(panelState());
+      scheduleLiveApply();
     });
     byId("publicForm").addEventListener("submit", async e => {
       e.preventDefault();
@@ -360,7 +517,7 @@ const avatarsUi = (() => {
     bindOwnerActions();
     click("listBtn", () => setList(!listOpen, true));
     click("avatarsErrorClose", () => showError(""));
-    for (const [tab, id] of Object.entries(tabs)) click(id, () => selectSubtab(tab));
+    for (const [tab, id] of Object.entries(tabs)) click(id, () => selectSubtab(tab, true));
     arrowNavigation(byId("avatarTabs"), '[role="tab"]', button => button.click());
     const wheel = byId("wheel");
     arrowNavigation(wheel, ".wedge", button => {
@@ -375,7 +532,7 @@ const avatarsUi = (() => {
     document.addEventListener("keydown", event => {
       if (byId("viewAvatars").hidden || document.querySelector("dialog[open]")) return;
       if (event.key.toLowerCase() !== "f" || !event.ctrlKey || byId("avatarsWorkspace").hidden) return;
-      if (activeSubtab === "access") return;
+      if (activeSubtab === "access" || activeSubtab === "osc") return;
       event.preventDefault();
       if (activeSubtab === "expr") setList(true);
       const search = byId(activeSubtab === "lib" ? "avatarSearch" : "toggleFilter");

@@ -7,6 +7,9 @@ const avatarLinks = (() => {
   let invite = "";
   let number = "";
   let editing = null;
+  let standbyPending = 0;
+  let standbyDraft = null;
+  let standbyDraftId = null;
 
   function activeLink() {
     const ctx = avatarsUi.context();
@@ -59,6 +62,72 @@ const avatarLinks = (() => {
       text("standbyTitle", link ? `Waiting for ${link.label}…` : "Connecting…");
       text("standbyHint", "");
     }
+    const showAccess = Boolean(link?.owner && link.access);
+    visible("standbyAccess", showAccess);
+    if (showAccess) {
+      const a = standbyPending > 0 && standbyDraft && standbyDraftId === link.id ? standbyDraft : link.access;
+      const osc = a.osc || {};
+      byId("standbyAllToggles").checked = Boolean(a.allToggles);
+      byId("standbyOwned").checked = Boolean(a.owned);
+      byId("standbyPublic").checked = Boolean(a.public?.share);
+      visible("standbyPublicAddRow", Boolean(a.public?.share));
+      byId("standbyPublicAdd").checked = Boolean(a.public?.add);
+      byId("standbyHeight").checked = Boolean(osc.height);
+      byId("standbyChatbox").checked = Boolean(osc.chatbox);
+      byId("standbyMovement").checked = Boolean(osc.movement);
+      byId("standbyVoice").checked = Boolean(osc.voice);
+      byId("standbyCamera").checked = Boolean(osc.camera);
+      const avatarsExprOn = Boolean(a.allToggles && a.owned && a.public?.share && a.public?.add);
+      byId("standbyQuickAvatarsExprBtn").setAttribute("aria-pressed", String(avatarsExprOn));
+      const allOn = Boolean(
+        avatarsExprOn
+        && osc.height && osc.chatbox && osc.movement && osc.voice && osc.camera
+      );
+      text("standbyToggleAllBtn", allOn ? "Turn all off" : "Allow all");
+    }
+  }
+
+  function standbyAccessBase(link) {
+    const src = standbyPending > 0 && standbyDraft && standbyDraftId === link.id ? standbyDraft : link.access;
+    return {
+      allToggles: Boolean(src?.allToggles),
+      owned: Boolean(src?.owned),
+      public: { share: Boolean(src?.public?.share), add: Boolean(src?.public?.add) },
+      osc: {
+        height: Boolean(src?.osc?.height),
+        chatbox: Boolean(src?.osc?.chatbox),
+        movement: Boolean(src?.osc?.movement),
+        voice: Boolean(src?.osc?.voice),
+        camera: Boolean(src?.osc?.camera)
+      }
+    };
+  }
+
+  function pushStandbyAccess(patch) {
+    const link = activeLink();
+    if (!link?.owner || !link.access) return;
+    const merged = standbyAccessBase(link);
+    if (patch.allToggles !== undefined) merged.allToggles = patch.allToggles;
+    if (patch.owned !== undefined) merged.owned = patch.owned;
+    if (patch.public !== undefined) merged.public = { share: Boolean(patch.public.share), add: Boolean(patch.public.add) };
+    if (patch.osc !== undefined) merged.osc = { ...merged.osc, ...patch.osc };
+    standbyDraft = merged;
+    standbyDraftId = link.id;
+    standbyPending++;
+    renderStandby(avatarsUi.context());
+    const cmd = { kind: "updateAccess", id: link.id };
+    if (patch.allToggles !== undefined) cmd.allToggles = merged.allToggles;
+    if (patch.owned !== undefined) cmd.owned = merged.owned;
+    if (patch.public !== undefined) cmd.public = { ...merged.public };
+    if (patch.osc !== undefined) cmd.osc = { ...merged.osc };
+    avatarsUi.sendCtrl(cmd).finally(() => {
+      standbyPending = Math.max(0, standbyPending - 1);
+      if (standbyPending === 0) {
+        standbyDraft = null;
+        standbyDraftId = null;
+        renderStandby(avatarsUi.context());
+      }
+    });
   }
 
   function choose(next) {
@@ -214,6 +283,54 @@ const avatarLinks = (() => {
     click("standbyEditBtn", () => {
       const link = activeLink();
       if (link?.owner) avatarsUi.sendCtrl({ kind: "edit", id: link.id });
+    });
+    byId("standbyAllToggles").addEventListener("change", e => pushStandbyAccess({ allToggles: e.target.checked }));
+    byId("standbyOwned").addEventListener("change", e => pushStandbyAccess({ owned: e.target.checked }));
+    for (const id of ["standbyPublic", "standbyPublicAdd"]) {
+      byId(id).addEventListener("change", () => {
+        const share = byId("standbyPublic").checked;
+        if (!share) byId("standbyPublicAdd").checked = false;
+        visible("standbyPublicAddRow", share);
+        pushStandbyAccess({ public: { share, add: share && byId("standbyPublicAdd").checked } });
+      });
+    }
+    for (const [id, key] of [
+      ["standbyHeight", "height"],
+      ["standbyChatbox", "chatbox"],
+      ["standbyMovement", "movement"],
+      ["standbyVoice", "voice"],
+      ["standbyCamera", "camera"]
+    ]) {
+      byId(id).addEventListener("change", e => pushStandbyAccess({ osc: { [key]: e.target.checked } }));
+    }
+    click("standbyQuickAvatarsExprBtn", () => {
+      const link = activeLink();
+      if (!link?.owner || !link.access) return;
+      const a = standbyAccessBase(link);
+      const on = Boolean(a.allToggles && a.owned && a.public.share && a.public.add);
+      const enable = !on;
+      pushStandbyAccess({
+        allToggles: enable,
+        owned: enable,
+        public: { share: enable, add: enable }
+      });
+    });
+    click("standbyToggleAllBtn", () => {
+      const link = activeLink();
+      if (!link?.owner || !link.access) return;
+      const a = standbyAccessBase(link);
+      const osc = a.osc;
+      const allOn = Boolean(
+        a.allToggles && a.owned && a.public.share && a.public.add
+        && osc.height && osc.chatbox && osc.movement && osc.voice && osc.camera
+      );
+      const enable = !allOn;
+      pushStandbyAccess({
+        allToggles: enable,
+        owned: enable,
+        public: { share: enable, add: enable },
+        osc: { height: enable, chatbox: enable, movement: enable, voice: enable, camera: enable }
+      });
     });
     formAction(byId("linkForm"), "linkFormError", fail => {
       if (!editing) return false;

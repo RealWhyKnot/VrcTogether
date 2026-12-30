@@ -63,11 +63,26 @@ const avatarPanels = (() => {
 
   function renderAccess(state) {
     const draft = state.ownerDraft;
+    const osc = draft.osc || {};
     byId("allowAllToggles").checked = Boolean(draft.allToggles);
     byId("allowOwned").checked = Boolean(draft.avatars);
     byId("allowPublic").checked = Boolean(draft.public?.share);
     visible("allowPublicAddRow", Boolean(draft.public?.share));
     byId("allowPublicAdd").checked = Boolean(draft.public?.add);
+    byId("allowHeight").checked = Boolean(osc.height);
+    byId("allowChatbox").checked = Boolean(osc.chatbox);
+    byId("allowMovement").checked = Boolean(osc.movement);
+    byId("allowVoice").checked = Boolean(osc.voice);
+    byId("allowCamera").checked = Boolean(osc.camera);
+    const avatarsExprOn = Boolean(
+      draft.allToggles && draft.avatars && draft.public?.share && draft.public?.add
+    );
+    byId("quickAvatarsExprBtn").setAttribute("aria-pressed", String(avatarsExprOn));
+    const allOn = Boolean(
+      avatarsExprOn
+      && osc.height && osc.chatbox && osc.movement && osc.voice && osc.camera
+    );
+    text("toggleAllAccessBtn", allOn ? "Turn all off" : "Allow all");
     byId("pubAddCurrentBtn").disabled = !draft.avatar;
     reconcileRows(byId("pubList"), draft.items || [], item => item.id, item => {
       const row = element("div", "pub-row");
@@ -99,7 +114,12 @@ const avatarPanels = (() => {
     scope.indeterminate = !scope.checked && items.some(item => selected.has(item.name));
     scope.disabled = !items.length;
     text("selectAllLabel", (filtered ? "All matching" : "All toggles") + ` (${items.length})`);
-    const canShare = selected.size || draft.allToggles || draft.avatars || draft.public?.share || state.remembered;
+    const canShare = selected.size
+      || draft.allToggles
+      || draft.avatars
+      || draft.public?.share
+      || oscControls.hasAny(draft.osc)
+      || state.remembered;
     byId("ownerApplyBtn").disabled = state.applying || !canShare;
   }
 
@@ -168,6 +188,7 @@ const avatarPanels = (() => {
       }
       owner.selected = [...selected];
       renderFlat(state);
+      if (owner.live) state.onLiveChange?.();
     };
 
     const list = byId("toggles");

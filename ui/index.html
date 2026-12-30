@@ -12,9 +12,11 @@
   <link rel="stylesheet" href="avatars.css">
   <link rel="stylesheet" href="puppets.css">
   <link rel="stylesheet" href="expressions.css">
+  <link rel="stylesheet" href="osc.css">
   <script defer src="common.js"></script>
   <script defer src="action-puppets.js"></script>
   <script defer src="action-menu.js"></script>
+  <script defer src="osc-controls.js"></script>
   <script defer src="sign-in.js"></script>
   <script defer src="party.js"></script>
   <script defer src="homes.js"></script>
@@ -64,25 +66,74 @@
   <div class="shell">
     <nav class="topbar" aria-label="Main">
       <img id="brand" src="mark.svg" alt="VRC Together" width="24" height="24">
-      <button id="navPlay" type="button" class="nav-item" aria-current="page">Play</button>
-      <button id="navAvatars" type="button" class="nav-item">Avatars<span id="avatarsLiveDot" class="nav-dot" hidden aria-label="Sharing active"></span></button>
-      <button id="railAccount" type="button" class="ghost sm" title="Sign in to VRChat">
-        <svg aria-hidden="true"><use href="#glyph-user"></use></svg>
-        <span id="railAccountText" class="clip">Sign in</span>
-      </button>
+      <button id="navPlay" type="button" class="nav-item" aria-current="page" hidden>Play</button>
+      <button id="navAvatars" type="button" class="nav-item" hidden>Avatars<span id="avatarsLiveDot" class="nav-dot" hidden aria-label="Sharing active"></span></button>
       <span id="settingsAccountName" class="clip" hidden></span>
       <button id="settingsSignOutBtn" type="button" class="ghost sm" hidden>Sign out</button>
-      <button id="navSettings" type="button" class="ghost icon-btn sm" title="Settings" aria-label="Settings">
+      <button id="navSettings" type="button" class="ghost icon-btn sm" title="Settings" aria-label="Settings" hidden>
         <svg aria-hidden="true"><use href="#glyph-settings"></use></svg>
         <span id="updateDot" class="nav-dot update" hidden aria-label="Update ready"></span>
       </button>
+      <button id="signInUpdateBtn" type="button" class="primary sm" hidden>Install update</button>
+      <button id="signInQuitBtn" type="button" class="ghost sm">Quit</button>
     </nav>
 
     <main class="main">
       <div id="configBanner" class="banner error" hidden role="alert"><span id="configError"></span><div class="banner-actions"><button id="repairBtn" type="button" class="sm">Repair</button></div></div>
       <div id="queueBanner" class="banner" hidden role="status"><span id="queueText" class="clip"></span><div class="banner-actions"><button id="queueJoin" type="button" class="primary sm">Join</button><button id="queueDismiss" type="button" class="ghost icon-btn sm" aria-label="Dismiss"><svg aria-hidden="true"><use href="#glyph-x"></use></svg></button></div></div>
       <div id="feedbackBanner" class="banner" hidden role="status"><span id="feedbackText" class="clip"></span><button id="feedbackDismiss" type="button" class="ghost icon-btn sm" aria-label="Dismiss"><svg aria-hidden="true"><use href="#glyph-x"></use></svg></button></div>
-      <section id="viewPlay" class="view scroller" aria-label="Play">
+
+      <section id="viewSignIn" class="view scroller" aria-labelledby="loginTitle">
+        <div class="sign-in-gate">
+          <h1 id="loginTitle">Sign in to VRChat</h1>
+          <form id="loginForm" class="dlg-body" novalidate>
+            <label class="field"><span>Username or email</span><input id="loginUser" name="username" type="text" autocomplete="username" spellcheck="false" autocapitalize="none" autocorrect="off" enterkeyhint="next" required></label>
+            <div class="field">
+              <label for="loginPass">Password</label>
+              <div class="pass-wrap">
+                <input id="loginPass" name="password" type="password" autocomplete="current-password" enterkeyhint="done" required>
+                <button id="reveal" type="button" class="ghost icon-btn sm" aria-label="Show password" title="Show password">
+                  <svg aria-hidden="true"><use href="#glyph-eye"></use></svg>
+                </button>
+              </div>
+            </div>
+            <p id="loginError" class="err-msg" role="alert"></p>
+            <div class="dlg-actions">
+              <button id="useQr" type="button" class="ghost start">Use QR code</button>
+              <button id="loginSubmit" type="submit" class="primary">Sign in</button>
+            </div>
+          </form>
+          <form id="twoFactorForm" class="dlg-body" novalidate hidden>
+            <div id="methods" class="radio-row" role="radiogroup" aria-label="Verification method">
+              <label><input type="radio" name="method" value="emailOtp">Email</label>
+              <label><input type="radio" name="method" value="totp">Authenticator</label>
+              <label><input type="radio" name="method" value="otp">Recovery</label>
+            </div>
+            <label class="field"><span id="twoFactorLabel">Authenticator code</span><input id="twoFactorCode" name="code" type="text" autocomplete="one-time-code" inputmode="numeric" spellcheck="false" maxlength="16" placeholder="000000" enterkeyhint="done" required></label>
+            <p id="twoFactorError" class="err-msg" role="alert"></p>
+            <div class="dlg-actions">
+              <button id="twoFactorBack" type="button" class="ghost start">Back</button>
+              <button id="verifySubmit" type="submit" class="primary">Verify</button>
+            </div>
+          </form>
+          <div id="approval" class="dlg-body" hidden>
+            <div class="qr-box">
+              <p id="qrStatus" role="status">Connecting to VRChat.</p>
+              <div id="qrBox" class="qr-box" hidden>
+                <canvas id="qr" width="184" height="184" aria-label="VRChat sign-in QR code"></canvas>
+                <strong id="code" class="device-code"></strong>
+              </div>
+              <button id="retryQr" type="button" hidden>Get new code</button>
+            </div>
+            <div class="dlg-actions">
+              <button id="usePassword" type="button" class="ghost start">Password</button>
+              <button id="openBrowser" type="button" class="primary" hidden>Open browser</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section id="viewPlay" class="view scroller" aria-label="Play" hidden>
         <h1 class="sr-only">Play</h1>
         <div class="play-content">
           <header id="worldBar" class="location-row" hidden>
@@ -159,9 +210,10 @@
             <strong id="linkName" class="clip" hidden></strong>
           </div>
           <div id="avatarTabs" class="tablist" role="tablist" aria-label="Avatar sections">
-            <button id="tabExpr" type="button" role="tab" aria-controls="panelExpr" aria-selected="true">Expressions</button>
-            <button id="tabLib" type="button" role="tab" aria-controls="panelLib" tabindex="-1" aria-selected="false">Library</button>
             <button id="tabAccess" type="button" role="tab" aria-controls="panelAccess" tabindex="-1" aria-selected="false" hidden>Access</button>
+            <button id="tabExpr" type="button" role="tab" aria-controls="panelExpr" aria-selected="true">Expressions</button>
+            <button id="tabOsc" type="button" role="tab" aria-controls="panelOsc" tabindex="-1" aria-selected="false" hidden>Controls</button>
+            <button id="tabLib" type="button" role="tab" aria-controls="panelLib" tabindex="-1" aria-selected="false">Library</button>
           </div>
           <div class="pane-actions">
             <button id="listBtn" type="button" aria-pressed="false" aria-controls="expressionList" class="ghost icon-btn sm" aria-label="Show controls list" title="Show controls list"><svg aria-hidden="true"><use href="#glyph-list"></use></svg></button>
@@ -182,12 +234,32 @@
             <button id="startJoinBtn" type="button" class="start-action"><svg aria-hidden="true"><use href="#glyph-users"></use></svg>Join a friend<svg aria-hidden="true"><use href="#glyph-chevron-right"></use></svg></button>
           </div>
         </div>
-        <div id="avatarsStandby" class="avatars-empty" hidden>
+        <div id="avatarsStandby" class="avatars-empty scroller" hidden>
           <h2 id="standbyTitle">Paused</h2>
           <p id="standbyHint"></p>
           <div class="avatars-empty-btns">
             <button id="standbyResumeBtn" type="button" class="primary">Resume</button>
-            <button id="standbyEditBtn" type="button" hidden>Edit access</button>
+            <button id="standbyEditBtn" type="button" hidden>Edit expressions</button>
+          </div>
+          <div id="standbyAccess" class="standby-access" hidden>
+            <div class="access-head-row">
+              <h2>Allowed controls</h2>
+              <div class="access-head-actions">
+                <button id="standbyQuickAvatarsExprBtn" type="button" class="ghost sm" aria-pressed="false" title="Share all expressions, your avatars, and public avatars">Avatars &amp; expressions</button>
+                <button id="standbyToggleAllBtn" type="button" class="ghost sm">Allow all</button>
+              </div>
+            </div>
+            <div class="standby-grid">
+              <label class="switch-row"><span>All expressions</span><input id="standbyAllToggles" type="checkbox" role="switch"></label>
+              <label class="switch-row" title="Uploads, purchases, and VRChat favorites"><span>All your avatars</span><input id="standbyOwned" type="checkbox" role="switch"></label>
+              <label class="switch-row"><span>Public avatars</span><input id="standbyPublic" type="checkbox" role="switch"></label>
+              <label id="standbyPublicAddRow" class="switch-row" hidden><span>Let friend add avatars</span><input id="standbyPublicAdd" type="checkbox" role="switch"></label>
+              <label class="switch-row"><span>Avatar height</span><input id="standbyHeight" type="checkbox" role="switch"></label>
+              <label class="switch-row"><span>Chatbox</span><input id="standbyChatbox" type="checkbox" role="switch"></label>
+              <label class="switch-row"><span>Movement &amp; actions</span><input id="standbyMovement" type="checkbox" role="switch"></label>
+              <label class="switch-row"><span>Microphone mute</span><input id="standbyVoice" type="checkbox" role="switch"></label>
+              <label class="switch-row"><span>User camera &amp; dolly</span><input id="standbyCamera" type="checkbox" role="switch"></label>
+            </div>
           </div>
         </div>
 
@@ -258,6 +330,7 @@
                     <option value="all">All (0)</option>
                     <option value="uploads">Uploaded (0)</option>
                     <option value="purchases">Purchased (0)</option>
+                    <option value="favorites">Favorited (0)</option>
                     <option value="public">Public (0)</option>
                   </select>
                   <input id="avatarSearch" type="search" class="lib-search" placeholder="Search avatars" aria-label="Search avatars">
@@ -284,14 +357,140 @@
             </div>
           </div>
 
+          <div id="panelOsc" class="sub-panel" role="tabpanel" aria-labelledby="tabOsc" hidden>
+            <div class="osc-scroll scroller">
+              <section id="oscHeightGroup" class="osc-group" hidden>
+                <div class="osc-head">
+                  <h2>Avatar height</h2>
+                  <span id="oscHeightValue" class="osc-value">1.60 m</span>
+                  <button id="oscHeightReset" type="button" class="ghost sm">Reset</button>
+                </div>
+                <div class="osc-slider-row osc-height-row">
+                  <input id="oscHeightRange" type="range" class="osc-range" min="0.2" max="5" step="0.01" value="1.6" aria-label="Avatar height in meters">
+                  <input id="oscHeightNum" type="number" class="osc-num" min="0.1" max="100" step="0.05" value="1.60" aria-label="Height meters">
+                </div>
+                <div id="oscHeightPresets" class="osc-presets">
+                  <button type="button" class="sm" data-height="0.5">0.5 m</button>
+                  <button type="button" class="sm" data-height="1.6">1.6 m</button>
+                  <button type="button" class="sm" data-height="3.0">3.0 m</button>
+                </div>
+                <p id="oscHeightBlocked" class="count-text" role="status" hidden>Scaling is off in this world.</p>
+              </section>
+
+              <section id="oscChatboxGroup" class="osc-group" hidden>
+                <div class="osc-head">
+                  <label for="oscChatInput" class="osc-head-label">Chatbox</label>
+                  <span id="oscChatCount" class="count-text">0 / 144</span>
+                </div>
+                <form id="oscChatForm" class="osc-chat-form" novalidate>
+                  <textarea id="oscChatInput" class="osc-chat-input" maxlength="144" rows="1" placeholder="Type a message…"></textarea>
+                  <div class="osc-chat-foot">
+                    <label class="switch-row"><span>Sound</span><input id="oscChatSound" type="checkbox" role="switch" checked></label>
+                    <label class="switch-row"><span>Typing</span><input id="oscChatTyping" type="checkbox" role="switch"></label>
+                    <div class="osc-actions">
+                      <button id="oscChatClear" type="button" class="ghost sm">Clear</button>
+                      <button id="oscChatSend" type="submit" class="primary sm">Send</button>
+                    </div>
+                  </div>
+                </form>
+              </section>
+
+              <section id="oscMoveGroup" class="osc-group" hidden>
+                <div class="osc-head">
+                  <h2>Movement &amp; actions</h2>
+                </div>
+                <div class="osc-move-grid">
+                  <div id="oscMovePad" class="osc-pad" role="group" tabindex="0" aria-label="Move joystick">
+                    <div id="oscMoveKnob" class="osc-pad-knob"></div>
+                  </div>
+                  <div class="osc-move-buttons">
+                    <div class="osc-btn-grid">
+                      <button type="button" class="sm" data-osc-btn="lookLeft" aria-pressed="false">Turn left</button>
+                      <button type="button" class="sm" data-osc-btn="lookRight" aria-pressed="false">Turn right</button>
+                      <button type="button" class="sm" data-osc-btn="jump" aria-pressed="false">Jump</button>
+                      <button type="button" class="sm" data-osc-btn="run" aria-pressed="false">Run</button>
+                    </div>
+                  </div>
+                </div>
+                <details class="osc-more">
+                  <summary>More actions</summary>
+                  <div class="osc-btn-grid osc-btn-grid-3">
+                    <button type="button" class="ghost sm" data-osc-btn="comfortLeft" aria-pressed="false">Snap left</button>
+                    <button type="button" class="ghost sm" data-osc-btn="comfortRight" aria-pressed="false">Snap right</button>
+                    <button type="button" class="ghost sm" data-osc-btn="grabRight" aria-pressed="false">Grab</button>
+                    <button type="button" class="ghost sm" data-osc-btn="useRight" aria-pressed="false">Use</button>
+                    <button type="button" class="ghost sm" data-osc-btn="dropRight" aria-pressed="false">Drop</button>
+                    <button type="button" class="ghost sm" data-osc-btn="quickMenuToggleLeft" aria-pressed="false">Quick menu</button>
+                  </div>
+                </details>
+              </section>
+
+              <section id="oscVoiceGroup" class="osc-group" hidden>
+                <div class="osc-head">
+                  <h2>Microphone</h2>
+                  <button id="oscVoiceBtn" type="button" class="sm">Toggle mute</button>
+                </div>
+              </section>
+
+              <section id="oscCameraGroup" class="osc-group" hidden>
+                <div class="osc-head">
+                  <h2>User camera</h2>
+                </div>
+                <div class="osc-cam-bar">
+                  <select id="oscCamMode" aria-label="Camera mode">
+                    <option value="0">Off</option>
+                    <option value="1">Photo</option>
+                    <option value="2">Stream</option>
+                    <option value="3">Emoji</option>
+                    <option value="4">Multilayer</option>
+                    <option value="5">Print</option>
+                    <option value="6">Drone</option>
+                  </select>
+                  <button id="oscCamCapture" type="button" class="primary sm">Take photo</button>
+                  <button id="oscCamClose" type="button" class="ghost sm">Close</button>
+                </div>
+                <div id="oscCamSlidersCore"></div>
+                <div id="oscCamTogglesCore" class="osc-cam-toggles"></div>
+                <details class="osc-more">
+                  <summary>More camera &amp; dolly</summary>
+                  <div class="osc-more-body">
+                    <div class="osc-actions">
+                      <button id="oscCamCaptureDelayed" type="button" class="sm">Delayed photo</button>
+                      <button id="oscDollyPlay" type="button" class="sm">Play dolly</button>
+                      <button id="oscDollyStop" type="button" class="ghost sm">Stop dolly</button>
+                    </div>
+                    <div id="oscCamSlidersExtra"></div>
+                    <div id="oscCamTogglesExtra" class="osc-cam-toggles"></div>
+                  </div>
+                </details>
+              </section>
+            </div>
+          </div>
+
           <div id="panelAccess" class="sub-panel" role="tabpanel" aria-labelledby="tabAccess" hidden>
             <div class="access-scroll scroller">
-              <div class="group-box">
-                <h2>Shared controls</h2>
-                <label class="switch-row"><span>All toggles on every avatar</span><input id="allowAllToggles" type="checkbox" role="switch"></label>
-                <label class="switch-row"><span>Owned avatars</span><input id="allowOwned" type="checkbox" role="switch"></label>
-                <label class="switch-row"><span>Public avatars</span><input id="allowPublic" type="checkbox" role="switch"></label>
-                <label id="allowPublicAddRow" class="switch-row" hidden><span>Let friend add avatars</span><input id="allowPublicAdd" type="checkbox" role="switch"></label>
+              <div class="settings-col">
+                <div class="group-box">
+                  <div class="access-head-row">
+                    <h2>Permissions</h2>
+                    <div class="access-head-actions">
+                      <button id="quickAvatarsExprBtn" type="button" class="ghost sm" aria-pressed="false" title="Share all expressions, your avatars, and public avatars">Avatars &amp; expressions</button>
+                      <button id="toggleAllAccessBtn" type="button" class="ghost sm">Allow all</button>
+                    </div>
+                  </div>
+                  <label class="switch-row"><span>All expressions</span><input id="allowAllToggles" type="checkbox" role="switch"></label>
+                  <label class="switch-row" title="Uploads, purchases, and VRChat favorites"><span>All your avatars</span><input id="allowOwned" type="checkbox" role="switch"></label>
+                  <label class="switch-row"><span>Public avatars</span><input id="allowPublic" type="checkbox" role="switch"></label>
+                  <label id="allowPublicAddRow" class="switch-row" hidden><span>Let friend add avatars</span><input id="allowPublicAdd" type="checkbox" role="switch"></label>
+                  <label class="switch-row"><span>Avatar height</span><input id="allowHeight" type="checkbox" role="switch"></label>
+                </div>
+                <div class="group-box">
+                  <h2>VRChat OSC</h2>
+                  <label class="switch-row"><span>Chatbox</span><input id="allowChatbox" type="checkbox" role="switch"></label>
+                  <label class="switch-row"><span>Movement &amp; actions</span><input id="allowMovement" type="checkbox" role="switch"></label>
+                  <label class="switch-row"><span>Microphone mute</span><input id="allowVoice" type="checkbox" role="switch"></label>
+                  <label class="switch-row"><span>User camera &amp; dolly</span><input id="allowCamera" type="checkbox" role="switch"></label>
+                </div>
               </div>
               <div class="group-box">
                 <h2>Public avatars</h2>
@@ -330,11 +529,15 @@
             <div class="settings-col">
               <section class="group-box">
                 <h2>Startup</h2>
-                <label class="switch-row"><span>Start with Windows</span><input id="swStartup" type="checkbox" role="switch"></label>
+                <label class="switch-row" title="Start VRC Together when launching VRChat from Steam and close it when VRChat exits"><span>Launch with VRChat</span><input id="swLaunchWithGame" type="checkbox" role="switch"></label>
                 <label class="switch-row"><span>Show when VRChat starts</span><input id="swShowLaunch" type="checkbox" role="switch"></label>
+                <label class="switch-row"><span>Start with Windows</span><input id="swStartup" type="checkbox" role="switch"></label>
                 <div id="steamRow" class="settings-row">
-                  <span id="steamStatus">Steam launch</span>
+                  <span>Steam home</span>
                   <button id="steamQueueBtn" type="button" class="sm">Set to home</button>
+                </div>
+                <div id="steamStatusRow" class="settings-row" hidden>
+                  <span id="steamStatus" class="count-text"></span>
                   <button id="steamCancelBtn" type="button" class="sm" hidden>Cancel</button>
                 </div>
               </section>
@@ -373,7 +576,6 @@
       <p id="pickerError" class="err-msg" role="alert"></p>
       <div class="dlg-actions">
         <button id="manualModeBtn" type="button" class="ghost start">Add by link or ID</button>
-        <button id="pickerSignInBtn" type="button" class="primary" hidden>Sign in</button>
         <button type="button" data-close>Done</button>
       </div>
     </div>
@@ -409,59 +611,6 @@
         <button id="homeSaveBtn" type="submit" class="primary">Save</button>
       </div>
     </form>
-  </dialog>
-  <dialog id="login" aria-labelledby="loginTitle">
-    <div class="dlg-head">
-      <h1 id="loginTitle">Sign in to VRChat</h1>
-      <button type="button" class="ghost icon-btn sm" data-close aria-label="Close"><svg aria-hidden="true"><use href="#glyph-x"></use></svg></button>
-    </div>
-    <form id="loginForm" class="dlg-body" novalidate>
-      <label class="field"><span>Username or email</span><input id="loginUser" type="text" autocomplete="username" spellcheck="false" required></label>
-      <div class="field">
-        <label for="loginPass">Password</label>
-        <div class="pass-wrap">
-          <input id="loginPass" type="password" autocomplete="current-password" required>
-          <button id="reveal" type="button" class="ghost icon-btn sm" aria-label="Show password" title="Show password">
-            <svg aria-hidden="true"><use href="#glyph-eye"></use></svg>
-          </button>
-        </div>
-      </div>
-      <p id="loginError" class="err-msg" role="alert"></p>
-      <div class="dlg-actions">
-        <button id="useQr" type="button" class="ghost start">Use QR code</button>
-        <button type="button" data-close>Cancel</button>
-        <button id="loginSubmit" type="submit" class="primary">Sign in</button>
-      </div>
-    </form>
-    <form id="twoFactorForm" class="dlg-body" novalidate hidden>
-      <div id="methods" class="radio-row" role="radiogroup" aria-label="Verification method">
-        <label><input type="radio" name="method" value="emailOtp">Email</label>
-        <label><input type="radio" name="method" value="totp">Authenticator</label>
-        <label><input type="radio" name="method" value="otp">Recovery</label>
-      </div>
-      <label class="field"><span id="twoFactorLabel">Authenticator code</span><input id="twoFactorCode" type="text" autocomplete="one-time-code" inputmode="numeric" spellcheck="false" maxlength="16" placeholder="000000" required></label>
-      <p id="twoFactorError" class="err-msg" role="alert"></p>
-      <div class="dlg-actions">
-        <button id="twoFactorBack" type="button" class="ghost start">Back</button>
-        <button type="button" data-close>Cancel</button>
-        <button id="verifySubmit" type="submit" class="primary">Verify</button>
-      </div>
-    </form>
-    <div id="approval" class="dlg-body" hidden>
-      <div class="qr-box">
-        <p id="qrStatus" role="status">Connecting to VRChat.</p>
-        <div id="qrBox" class="qr-box" hidden>
-          <canvas id="qr" width="184" height="184" aria-label="VRChat sign-in QR code"></canvas>
-          <strong id="code" class="device-code"></strong>
-        </div>
-        <button id="retryQr" type="button" hidden>Get new code</button>
-      </div>
-      <div class="dlg-actions">
-        <button id="usePassword" type="button" class="ghost start">Password</button>
-        <button type="button" data-close>Cancel</button>
-        <button id="openBrowser" type="button" class="primary" hidden>Open browser</button>
-      </div>
-    </div>
   </dialog>
   <dialog id="pairDialog" aria-labelledby="pairDlgTitle">
     <div class="dlg-head"><h1 id="pairDlgTitle">Pair with a friend</h1><button type="button" class="ghost icon-btn sm" data-close aria-label="Close"><svg aria-hidden="true"><use href="#glyph-x"></use></svg></button></div>

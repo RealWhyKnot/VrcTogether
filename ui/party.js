@@ -158,7 +158,6 @@ const partyUi = (() => {
     const list = byId("directoryList");
     const selected = filteredContacts[highlighted]?.id;
 
-    visible("pickerSignInBtn", !s.account);
     search.disabled = !s.account;
     byId("refreshFriendsBtn").disabled = !s.account || Boolean(s.directoryBusy);
     text("pickerError", s.directoryError || "");
@@ -307,10 +306,6 @@ const partyUi = (() => {
       byId("friendSearch").focus();
     });
     click("refreshFriendsBtn", () => send({ kind: "loadFriends", refresh: true }));
-    click("pickerSignInBtn", () => {
-      closeDialog("friendDialog");
-      openLogin(() => openAdd());
-    });
     byId("friendSearch").addEventListener("input", () => {
       highlighted = -1;
       renderPicker(state);
