@@ -12,7 +12,7 @@ You'll find the app's own files under `%LOCALAPPDATA%\app.vrctogether.desktop`:
 - When you click **Repair**, the app keeps a copy of the broken file as `settings.invalid-<id>.json`.
 - `desktop.log` has short status and error messages. Once it hits about 64 KB, the app starts a new file and keeps one old copy.
 - When you sign in, Windows encrypts your VRChat session cookies and account details in `session.bin` for your Windows account so you stay signed in across restarts. Signing out or session expiry deletes it, or writes an empty `session.revoked` file if another program has it locked so the old session won't be restored.
-- `avatar-links.bin` holds Windows-encrypted pairing keys for up to 6 remembered friends per Windows account. Older `avatar-link.bin` files migrate over on startup. On the wearer's PC, each entry also saves their VRChat user ID, the controls shared per avatar, public avatar settings, and whether **Sync shared home** or **Share and follow world changes** is enabled. Shared owned avatars also cache their IDs, names, and thumbnail URLs there.
+- `avatar-links.bin` holds Windows-encrypted pairing keys for up to 6 remembered friends per Windows account. Older `avatar-link.bin` files migrate over on startup. On the wearer's PC, each entry also saves their VRChat user ID, the controls shared per avatar, extra OSC permissions, public avatar settings, and whether **Sync shared home** or **Share and follow world changes** is enabled. Shared uploads, purchases, and public VRChat favorites also cache their IDs, names, and thumbnail URLs there.
 - Each VRChat account also gets `looks-<account hash>.bin` for saved avatar looks (up to 24 per avatar) and `public-<account hash>.bin` for its public avatar list, both encrypted by Windows. Forgetting a friend leaves both files alone.
 - If you forget a friend while another program has the file open, you might see an empty `avatar-links.revoked` file next to it. VRC Together won't load saved pairing keys while that file is around.
 - Windows WebView2 also keeps its own browser cache folder for the app window.
@@ -27,7 +27,7 @@ Sign-in sends your VRChat credentials (and two-factor code if enabled) or a devi
 
 Signed-in sessions keep a read-only WebSocket open to `wss://pipeline.vrchat.cloud` with your session cookie. VRChat sends party status changes, incoming invites, invite requests, and queue alerts over that socket.
 
-Joining a world looks up that instance once (cached for a minute) for player count and region. Your friends list and recent rooms stay in memory and clear when you sign out, quit, or the session expires. The app never reads VRCX's database.
+When joining a world, the app will only check the instance for player count and region once and store it in cache for a minute. Your friends list and recent rooms are stored in RAM only and clear out as soon as you sign out, close the app, or your session expires. It doesn't read VRCX's database.
 
 When you click **Ask**, VRC Together sends a VRChat invite request to that friend. If you turn on **Auto-invite requests**, an invite request from a checked party member sends an invite back right away. Each invite sends that friend's ID, world name, and instance location to VRChat.
 
@@ -37,7 +37,7 @@ When VRChat is closed and you open a home or join a room, VRC Together passes th
 
 ### Avatar controls and public avatars
 
-VRC Together verifies that `VRChat.exe` owns the OSC and OSCQuery ports from the game log before talking to them. Avatar menus come over local HTTP, while parameter changes and owned-avatar switches go over local UDP. Sharing owned avatars pulls your uploads, purchases, and thumbnails from VRChat. Up to 4 remembered links can keep running in the tray after you close the window.
+The app first verifies that `VRChat.exe` is listening on the OSC and OSCQuery ports listed in the game log before connecting to any local port. It also uses local HTTP for menus and local UDP for parameter changes or when switching to an owned avatar. It queries VRChat for your uploads, purchases, public VRChat favorites, and their thumbnails when you enable **All your avatars**. Any additional OSC switches you enable will only send matching local UDP packets (`/avatar/eyeheight`, `/chatbox/*`, `/input/*`, `/usercamera/*`, or `/dolly/*`) to `VRChat.exe`, and will only read `/usercamera` over local OSCQuery when camera access is on. Up to 4 remembered links can remain active in the tray while VRChat is running.
 
 For public avatars, your PC checks each avatar ID with VRChat. When a friend adds a public avatar, their PC sends you the ID over the encrypted link. Before switching, your PC checks that the avatar is still public and that your signed-in account matches the game, then asks VRChat to wear it.
 
@@ -53,7 +53,7 @@ The relay doesn't get your VRChat login, invite codes, toggles, looks, or room l
 
 Signed release builds check GitHub for a version file and download newer installers from GitHub Releases. Turn off **Automatic updates** in **Settings** if you don't want background checks. Manual checks still work.
 
-**Start with Windows** adds a startup entry under your Windows user. Letting the app change Steam launch options copies your active Steam account's `localconfig.vdf` to a backup first and only edits VRChat's launch link. Either file can contain sensitive Steam data.
+**Start with Windows** adds a startup entry under your Windows user. Turning on **Launch with VRChat** adds VRC Together's `--launch-with-game` wrapper to VRChat's Steam launch options in `localconfig.vdf` after saving a first-time backup. Turning it back off in Settings clears the wrapper again. Letting the app change Steam home options also copies your active Steam account's `localconfig.vdf` to that backup first and only edits VRChat's launch link. Either file can contain sensitive Steam data.
 
 ## Remove your data
 
