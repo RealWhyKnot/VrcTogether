@@ -26,7 +26,7 @@ use std::{
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
 };
 use tauri::{AppHandle, Emitter, EventTarget};
@@ -53,12 +53,15 @@ pub(super) struct Controls(Arc<Mutex<Inner>>);
 
 struct Inner {
     enabled: bool,
+    authenticated: bool,
+    auth_user: Option<UserId>,
     store: Store,
     log_dir: PathBuf,
     companion: mpsc::Sender<CompanionSignal>,
     user: Option<UserId>,
     agent: Option<String>,
     epoch: u32,
+    seq: AtomicU64,
     endpoint: Option<Endpoint>,
     account: Option<(Api, Account)>,
     game: Option<super::platform::Game>,
@@ -105,6 +108,7 @@ pub(crate) struct AccessSummary {
     avatars: usize,
     owned: bool,
     public: protocol::PublicAccess,
+    osc: protocol::OscAccess,
 }
 
 #[derive(Clone, Serialize)]
@@ -127,6 +131,7 @@ pub(crate) struct SavedLinkView {
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Context {
     pub epoch: u32,
+    pub seq: u64,
     pub running: bool,
     pub seconds: u64,
     pub launch: u32,
@@ -159,6 +164,7 @@ fn summarize(link: &Link) -> Option<AccessSummary> {
         avatars: access.avatars.len(),
         owned: access.allows_owned(),
         public: access.public,
+        osc: access.osc,
     })
 }
 
@@ -241,6 +247,7 @@ impl Inner {
             .is_some_and(|w| !w.task.is_finished());
         Context {
             epoch: self.epoch,
+            seq: self.seq.fetch_add(1, Ordering::Relaxed) + 1,
             running: self.game.is_some(),
             seconds: protocol::DURATION.as_secs(),
             launch: self.launch,
@@ -279,12 +286,15 @@ impl Controls {
     ) -> Self {
         Self(Arc::new(Mutex::new(Inner {
             enabled: true,
+            authenticated: false,
+            auth_user: None,
             store: Store::open(dir),
             log_dir,
             companion,
             user: None,
             agent,
             epoch: 0,
+            seq: AtomicU64::new(0),
             endpoint: None,
             account: None,
             game: None,
@@ -323,6 +333,16 @@ impl Controls {
                 .workers
                 .values()
                 .any(|worker| worker.sharing.load(Ordering::Relaxed) && !worker.task.is_finished())
+        })
+    }
+
+    pub(super) fn has_guest_session(&self) -> bool {
+        self.0.lock().is_ok_and(|state| {
+            state.workers.values().any(|worker| {
+                !worker.owner
+                    && worker.sharing.load(Ordering::Relaxed)
+                    && !worker.task.is_finished()
+            })
         })
     }
 
@@ -421,6 +441,26 @@ impl Controller {
             return;
         };
         inner.prune_finished();
+        let authenticated = self.auth.account.is_some();
+        let auth_user = self.auth.account.as_ref().map(|(_, a)| a.id.clone());
+        let login_changed = authenticated != inner.authenticated || auth_user != inner.auth_user;
+        inner.authenticated = authenticated;
+        inner.auth_user = auth_user;
+        if !authenticated {
+            let had_workers = !inner.workers.is_empty();
+            inner.stop_all();
+            inner.account = None;
+            if login_changed || had_workers {
+                let context = inner.context();
+                drop(inner);
+                let _ = self.app.emit_to(
+                    EventTarget::webview_window(WINDOW),
+                    "avatar-context",
+                    context,
+                );
+            }
+            return;
+        }
         let new_game = self.game != inner.game;
         let endpoint = self
             .game
@@ -437,7 +477,7 @@ impl Controller {
         let name_changed = signed_in.map(|(_, user)| &user.display_name)
             != inner.account.as_ref().map(|(_, user)| &user.display_name);
         let device_changed = new_game || endpoint != inner.endpoint || user != inner.user.as_ref();
-        let mut changed = device_changed || auth_changed || name_changed;
+        let mut changed = login_changed || device_changed || auth_changed || name_changed;
 
         if device_changed || auth_changed {
             let to_stop: Vec<String> = inner

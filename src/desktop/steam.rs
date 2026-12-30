@@ -9,7 +9,7 @@ use tokio::{
     task,
     time::{Instant, sleep},
 };
-use vrctogether::{links::Launch, vdf};
+use vrctogether::vdf::{self, SteamOptions};
 use windows_registry::CURRENT_USER;
 
 const REGISTRY: &str = r"Software\Valve\Steam";
@@ -101,14 +101,36 @@ async fn stop(exe: &Path, processes: &mut ProcessMonitor) -> Result<bool, &'stat
     Err("Steam is still open. Close Steam to finish.")
 }
 
-pub async fn apply(user: u32, link: Launch) -> Result<Outcome, &'static str> {
+pub fn current_exe() -> Result<PathBuf, &'static str> {
+    let exe = std::env::current_exe().map_err(|_| RETRY)?;
+    if !exe.is_absolute() || !is_local_disk_path(&exe) {
+        return Err(RETRY);
+    }
+    Ok(exe)
+}
+
+pub fn launch_with_game_installed() -> bool {
+    let Ok(user) = active_user() else {
+        return false;
+    };
+    let Ok((_, path)) = install(user) else {
+        return false;
+    };
+    let Ok(exe) = current_exe() else {
+        return false;
+    };
+    vdf::is_wrapper_installed(&path, &exe).unwrap_or(false)
+}
+
+pub async fn apply(user: u32, options: SteamOptions) -> Result<Outcome, &'static str> {
     let (exe, path) = install(user)?;
     let check_path = path.clone();
-    let check_link = link.clone();
-    let needs = task::spawn_blocking(move || vdf::needs_change(&check_path, &check_link))
-        .await
-        .map_err(|_| RETRY)?
-        .map_err(|_| RETRY)?;
+    let check_options = options.clone();
+    let needs =
+        task::spawn_blocking(move || vdf::needs_options_change(&check_path, &check_options))
+            .await
+            .map_err(|_| RETRY)?
+            .map_err(|_| RETRY)?;
     if !needs {
         return Ok(Outcome::Applied);
     }
@@ -132,7 +154,7 @@ pub async fn apply(user: u32, link: Launch) -> Result<Outcome, &'static str> {
     let result = if game.is_some() || steam {
         Ok(Outcome::Busy)
     } else {
-        task::spawn_blocking(move || vdf::apply(&path, &link))
+        task::spawn_blocking(move || vdf::apply_options(&path, &options))
             .await
             .map_err(|_| RETRY)?
             .map(|_| Outcome::Applied)

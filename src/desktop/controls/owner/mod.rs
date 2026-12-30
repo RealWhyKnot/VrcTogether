@@ -1,12 +1,12 @@
 mod floats;
 mod library;
 mod looks;
+mod osc_extras;
 mod permissions;
 pub(super) mod session;
 
 pub(super) use library::Timing;
-pub(super) use permissions::edit;
-pub(super) use session::{resume, run};
+pub(super) use session::{edit, resume, run};
 
 use super::{
     catalog::{self, Account, Restored},
@@ -15,7 +15,7 @@ use super::{
     previews::Previews,
     protocol::{
         self, Action, CONFIRM_LIMIT, Change, CompanionSignal, DURATION, Event, Feedback, Grant,
-        INVALID, Interface, Packet, PublicAccess, Request, Result,
+        INVALID, Interface, OscAccess, Packet, PublicAccess, Request, Result,
     },
     public::{Roster, Work},
     remember::Link,
@@ -23,6 +23,7 @@ use super::{
 };
 use floats::FloatQueue;
 use library::AutoRefresh;
+use osc_extras::OscRuntime;
 use std::{
     collections::{BTreeMap, VecDeque},
     sync::Arc,
@@ -66,6 +67,8 @@ struct Sharing {
     selected: Vec<String>,
     all_toggles: bool,
     owned_enabled: bool,
+    osc: OscAccess,
+    extras: OscRuntime,
     library: Option<Arc<Library>>,
     public: Roster,
     menu_params: Vec<String>,
@@ -91,6 +94,12 @@ struct Sharing {
     preset_due: Instant,
 }
 
+impl Drop for Sharing {
+    fn drop(&mut self) {
+        self.extras.release_all(&self.device);
+    }
+}
+
 impl Sharing {
     async fn open(
         endpoint: Endpoint,
@@ -108,6 +117,8 @@ impl Sharing {
             selected: vec![],
             all_toggles: false,
             owned_enabled: false,
+            osc: OscAccess::default(),
+            extras: OscRuntime::new(now),
             library: None,
             public: Roster::open(ui, account).await,
             menu_params: Vec::new(),
@@ -220,6 +231,33 @@ impl Sharing {
                 self.handle_remote_room(ui, link);
                 return Ok(());
             }
+            Change::SetHeight(meters) => return self.handle_set_height(ui, channel, meters).await,
+            Change::SendChatbox(msg) => return self.handle_chatbox(ui, channel, msg).await,
+            Change::SetChatboxTyping(typing) => {
+                return self.handle_chatbox_typing(ui, channel, typing).await;
+            }
+            Change::SetInputAxis(axis, value) => {
+                return self.handle_input_axis(ui, channel, axis, value).await;
+            }
+            Change::SetInputButton(button, pressed) => {
+                return self.handle_input_button(ui, channel, button, pressed).await;
+            }
+            Change::SetCameraMode(mode) => return self.handle_camera_mode(ui, channel, mode).await,
+            Change::TriggerCameraAction(action) => {
+                return self.handle_camera_action(ui, channel, action).await;
+            }
+            Change::SetCameraToggle(toggle, enabled) => {
+                return self
+                    .handle_camera_toggle(ui, channel, toggle, enabled)
+                    .await;
+            }
+            Change::SetCameraSlider(slider, value) => {
+                return self.handle_camera_slider(ui, channel, slider, value).await;
+            }
+            Change::SetDollyPlay(play) => return self.handle_dolly_play(ui, channel, play).await,
+            Change::PlayDollyDelayed(seconds) => {
+                return self.handle_dolly_delayed(ui, channel, seconds).await;
+            }
             _ => {}
         }
         if let Change::SetParam(ParamValue::Float(value)) = request.change {
@@ -286,11 +324,16 @@ impl Sharing {
                 if self.snapshot.id == avatar.id || self.next_wear > now {
                     return Self::reply(ui, channel, Feedback::Wait).await;
                 }
-                if avatar.public {
+                if avatar.public || avatar.favorite {
                     self.next_wear = now + Duration::from_secs(5);
+                    let work = if avatar.favorite {
+                        Work::WearFavorite
+                    } else {
+                        Work::Wear
+                    };
                     if let Err(error) =
                         self.public
-                            .start(Work::Wear, avatar.id.clone(), &self.snapshot.id)
+                            .start(work, avatar.id.clone(), &self.snapshot.id)
                     {
                         return Self::reply(ui, channel, error).await;
                     }
@@ -307,7 +350,18 @@ impl Sharing {
             | Change::SaveLook(_)
             | Change::DeleteLook
             | Change::PushHome(_, _)
-            | Change::PushRoom(_, _) => return Err(INVALID.into()),
+            | Change::PushRoom(_, _)
+            | Change::SetHeight(_)
+            | Change::SendChatbox(_)
+            | Change::SetChatboxTyping(_)
+            | Change::SetInputAxis(_, _)
+            | Change::SetInputButton(_, _)
+            | Change::SetCameraMode(_)
+            | Change::TriggerCameraAction(_)
+            | Change::SetCameraToggle(_, _)
+            | Change::SetCameraSlider(_, _)
+            | Change::SetDollyPlay(_)
+            | Change::PlayDollyDelayed(_) => return Err(INVALID.into()),
         }
         self.refresh = Instant::now() + Duration::from_millis(80);
         Ok(())
@@ -360,6 +414,7 @@ impl Sharing {
                 && self.library.is_none()
                 && !self.public.can_add()
                 && !self.all_toggles
+                && !self.osc.any()
                 && !self.remembered
             {
                 return Err(osc::CHANGED.into());
@@ -466,6 +521,7 @@ impl Sharing {
         if self.can_restore() != self.last_can_restore {
             self.publish_looks(ui, Some(channel)).await?;
         }
+        self.sync_osc_extras(ui, channel).await?;
         self.sync_public_disk(ui, channel).await
     }
 
@@ -495,6 +551,12 @@ impl Sharing {
                         None => std::future::pending::<()>().await,
                     }
                 } => self.flush_floats(ui).await?,
+                () = async {
+                    match self.extras.next_deadline() {
+                        Some(due) => sleep_until(due).await,
+                        None => std::future::pending::<()>().await,
+                    }
+                } => self.extras.release_expired(&self.device, Instant::now()),
                 () = sleep_until(self.preset_due), if !self.preset_queue.is_empty() => {
                     self.flush_preset_step(ui).await?;
                 }

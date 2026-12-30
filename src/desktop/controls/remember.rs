@@ -1,4 +1,4 @@
-use super::protocol::{PublicAccess, Result, Revocation};
+use super::protocol::{OscAccess, PublicAccess, Result, Revocation};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use sha2::{Digest, Sha256};
@@ -41,7 +41,17 @@ pub(super) struct Access {
     pub public: PublicAccess,
     #[serde(default)]
     pub all_toggles: bool,
+    #[serde(default)]
+    pub osc: OscAccess,
     toggles: BTreeMap<AvatarId, Vec<String>>,
+}
+
+#[derive(Default)]
+pub(super) struct AccessPatch {
+    pub all_toggles: Option<bool>,
+    pub owned: Option<bool>,
+    pub public: Option<PublicAccess>,
+    pub osc: Option<OscAccess>,
 }
 
 impl Access {
@@ -52,6 +62,7 @@ impl Access {
             avatars: Vec::new(),
             public: PublicAccess::default(),
             all_toggles: false,
+            osc: OscAccess::default(),
             toggles: BTreeMap::new(),
         }
     }
@@ -415,6 +426,53 @@ impl Store {
         }
         if let Some(val) = paused {
             item.paused = val;
+        }
+        let updated = Arc::new(item.clone());
+        let stored = StoredLinks {
+            links: next.clone(),
+        };
+        let temp = seal(&self.path, LINKS_PURPOSE, &stored)?;
+        temp.persist(&*self.path).map_err(|_| SAVE)?;
+        let _ = std::fs::remove_file(&*self.legacy_path);
+        *slot = Ok(next.into_iter().map(Arc::new).collect());
+        Ok(updated)
+    }
+
+    pub fn update_access(
+        &self,
+        id: &str,
+        user: Option<&UserId>,
+        patch: AccessPatch,
+    ) -> Result<Arc<Link>> {
+        let mut slot = self.values.lock().map_err(|_| SAVE)?;
+        let current = slot.as_ref().map_err(|_| UNAVAILABLE)?;
+        let mut next: Vec<Link> = current.iter().map(|l| (**l).clone()).collect();
+        let item = next.iter_mut().find(|l| l.id == id).ok_or(UNAVAILABLE)?;
+        item.check(user)?;
+        let access = item.access.as_mut().ok_or(UNAVAILABLE)?;
+        if let Some(all_toggles) = patch.all_toggles {
+            access.all_toggles = all_toggles;
+            if all_toggles {
+                access.toggles.clear();
+            }
+        }
+        if let Some(owned) = patch.owned {
+            access.owned = owned;
+            if !owned {
+                access.avatars.clear();
+            }
+        }
+        if let Some(mut public) = patch.public {
+            if !public.share {
+                public.add = false;
+            }
+            access.public = public;
+        }
+        if let Some(osc) = patch.osc {
+            access.osc = osc;
+        }
+        if !item.valid() {
+            return Err(SAVE.into());
         }
         let updated = Arc::new(item.clone());
         let stored = StoredLinks {

@@ -1,5 +1,5 @@
 use super::{
-    commands::{Command, Flag, Request, Sender},
+    commands::{Command, Flag, Inbox, Request, Sender},
     platform,
     view::View,
 };
@@ -9,6 +9,49 @@ use tauri::{
     menu::{CheckMenuItem, MenuBuilder, MenuItem},
     tray::{MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent},
 };
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) struct TrayStatus {
+    pub signed_in: bool,
+    pub active: bool,
+    pub has_update: bool,
+}
+
+#[derive(Default)]
+pub(super) struct TrayDisplay {
+    active: Option<bool>,
+    tooltip: &'static str,
+}
+
+impl TrayDisplay {
+    pub(super) fn tooltip_for(status: TrayStatus) -> &'static str {
+        match (status.signed_in, status.active, status.has_update) {
+            (false, _, true) => "VRC Together · Sign in · Update ready",
+            (false, _, false) => "VRC Together · Sign in",
+            (true, true, true) => "VRC Together · On · Update ready",
+            (true, false, true) => "VRC Together · Paused · Update ready",
+            (true, true, false) => "VRC Together · On",
+            (true, false, false) => "VRC Together · Paused",
+        }
+    }
+
+    pub(super) fn update(&mut self, status: TrayStatus) -> (Option<bool>, Option<&'static str>) {
+        let icon = if self.active != Some(status.active) {
+            self.active = Some(status.active);
+            Some(status.active)
+        } else {
+            None
+        };
+        let next = Self::tooltip_for(status);
+        let tooltip = if self.tooltip != next {
+            self.tooltip = next;
+            Some(next)
+        } else {
+            None
+        };
+        (icon, tooltip)
+    }
+}
 
 pub struct Tray {
     icon: TrayIcon,
@@ -20,9 +63,9 @@ pub struct Tray {
     open: MenuItem<Wry>,
     show_on_launch: CheckMenuItem<Wry>,
     update: MenuItem<Wry>,
-    features: Option<(bool, bool, bool)>,
+    features: Option<(bool, bool, bool, bool)>,
     has_update: bool,
-    active: Option<bool>,
+    display: TrayDisplay,
     invite_label: String,
     update_label: String,
 }
@@ -131,10 +174,10 @@ impl Tray {
                     "quit" => Command::Quit,
                     _ => return,
                 };
-                let _ = tx.try_send(Request {
+                let _ = tx.try_send(Inbox::Request(Request {
                     action,
                     reply: None,
-                });
+                }));
             })
             .build(app)?;
         Ok(Self {
@@ -149,7 +192,7 @@ impl Tray {
             update,
             features: None,
             has_update: false,
-            active: None,
+            display: TrayDisplay::default(),
             invite_label: "Invite party".into(),
             update_label: "Install update".into(),
         })
@@ -157,29 +200,39 @@ impl Tray {
 
     pub fn refresh(&mut self, v: &View) -> tauri::Result<()> {
         let cfg = &v.settings;
-        let features = (cfg.party_enabled, cfg.home_enabled, cfg.avatars_enabled);
+        let signed_in = v.account.is_some();
+        let features = (
+            signed_in,
+            cfg.party_enabled,
+            cfg.home_enabled,
+            cfg.avatars_enabled,
+        );
         let has_update = v.update.ready.is_some();
         let update_changed = self.has_update != has_update;
         if self.features != Some(features) || update_changed {
             let mut menu =
                 MenuBuilder::new(self.icon.app_handle()).text("show", "Open VRC Together");
-            if cfg.party_enabled {
-                menu = menu
-                    .separator()
-                    .item(&self.invite)
-                    .item(&self.auto)
-                    .item(&self.incoming);
+            if signed_in {
+                if cfg.party_enabled {
+                    menu = menu
+                        .separator()
+                        .item(&self.invite)
+                        .item(&self.auto)
+                        .item(&self.incoming);
+                }
+                if cfg.home_enabled {
+                    menu = menu.separator().item(&self.open).item(&self.redirect);
+                }
+                if cfg.avatars_enabled {
+                    menu = menu
+                        .separator()
+                        .text("avatars", "Avatar controls")
+                        .item(&self.stop_controls);
+                }
+                menu = menu.separator().item(&self.show_on_launch);
+            } else {
+                menu = menu.separator();
             }
-            if cfg.home_enabled {
-                menu = menu.separator().item(&self.open).item(&self.redirect);
-            }
-            if cfg.avatars_enabled {
-                menu = menu
-                    .separator()
-                    .text("avatars", "Avatar controls")
-                    .item(&self.stop_controls);
-            }
-            menu = menu.separator().item(&self.show_on_launch);
             if has_update {
                 menu = menu.item(&self.update);
             }
@@ -201,34 +254,35 @@ impl Tray {
             self.invite.set_text(&label)?;
             self.invite_label = label;
         }
-        self.stop_controls.set_enabled(v.controls_active)?;
-        self.invite.set_enabled(v.can_invite)?;
-        self.auto.set_enabled(v.can_auto)?;
+        self.stop_controls
+            .set_enabled(signed_in && v.controls_active)?;
+        self.invite.set_enabled(signed_in && v.can_invite)?;
+        self.auto.set_enabled(signed_in && v.can_auto)?;
         self.auto.set_checked(v.auto_invite)?;
-        self.incoming.set_enabled(!cfg.friends.is_empty())?;
+        self.incoming
+            .set_enabled(signed_in && !cfg.friends.is_empty())?;
         self.incoming.set_checked(cfg.open_invites)?;
         self.open
-            .set_enabled(cfg.home.is_some() && !v.at_home && !v.opening)?;
-        self.redirect.set_enabled(cfg.home.is_some())?;
+            .set_enabled(signed_in && cfg.home.is_some() && !v.at_home && !v.opening)?;
+        self.redirect.set_enabled(signed_in && cfg.home.is_some())?;
         self.redirect.set_checked(cfg.redirect_home)?;
-        self.show_on_launch.set_enabled(true)?;
+        self.show_on_launch.set_enabled(signed_in)?;
         self.show_on_launch.set_checked(cfg.show_on_launch)?;
-        let active = v.controls_active
-            || v.auto_invite
-            || (cfg.open_invites && cfg.has_active_friends())
-            || (cfg.home_enabled && cfg.redirect_home);
-        if self.active != Some(active) {
-            self.icon.set_icon(Some(image(active)?))?;
+        let active = signed_in
+            && (v.controls_active
+                || v.auto_invite
+                || (cfg.open_invites && cfg.has_active_friends())
+                || (cfg.home_enabled && cfg.redirect_home));
+        let (next_icon, next_tooltip) = self.display.update(TrayStatus {
+            signed_in,
+            active,
+            has_update,
+        });
+        if let Some(icon_active) = next_icon {
+            self.icon.set_icon(Some(image(icon_active)?))?;
         }
-        if self.active != Some(active) || update_changed {
-            let tooltip = match (active, has_update) {
-                (true, true) => "VRC Together · On · Update ready",
-                (false, true) => "VRC Together · Paused · Update ready",
-                (true, false) => "VRC Together · On",
-                (false, false) => "VRC Together · Paused",
-            };
+        if let Some(tooltip) = next_tooltip {
             self.icon.set_tooltip(Some(tooltip))?;
-            self.active = Some(active);
         }
         Ok(())
     }

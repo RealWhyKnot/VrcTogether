@@ -1,5 +1,5 @@
 use super::menu::ExpressionMenu;
-use super::protocol::{Event, Feedback, Menu, PublicAccess, PublicItem};
+use super::protocol::{Event, Feedback, Menu, OscAccess, PublicAccess, PublicItem};
 use serde::Serialize;
 use std::collections::BTreeMap;
 use vrctogether::{links::AvatarId, osc::ParamValue};
@@ -39,6 +39,7 @@ pub(crate) struct CachedChoose {
     pub all_toggles: bool,
     pub avatars: bool,
     pub public: PublicAccess,
+    pub osc: OscAccess,
     pub(super) items: Vec<PublicItem>,
     pub live: bool,
     pub revision: u32,
@@ -77,6 +78,7 @@ impl CachedState {
                 all_toggles,
                 avatars,
                 public,
+                osc,
                 items,
                 live,
                 revision,
@@ -92,6 +94,7 @@ impl CachedState {
                     all_toggles: *all_toggles,
                     avatars: *avatars,
                     public: *public,
+                    osc: *osc,
                     items: items.clone(),
                     live: *live,
                     revision: *revision,
@@ -144,6 +147,16 @@ impl CachedState {
                     && let Some(expr) = &mut menu.expression_menu
                 {
                     apply_param_values(expr, values);
+                }
+            }
+            Event::Height { height } => {
+                if let Some(menu) = &mut self.menu {
+                    menu.height = Some(*height);
+                }
+            }
+            Event::Camera { camera } => {
+                if let Some(menu) = &mut self.menu {
+                    menu.camera = Some(camera.clone());
                 }
             }
             Event::Looks {

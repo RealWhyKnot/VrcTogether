@@ -161,6 +161,18 @@ async fn listen(mut channel: Channel, ui: &mut Interface, mut saved: bool) -> Re
                             revision,
                         })?;
                     }
+                    Packet::Height { height } if session.is_some() && height.valid() => {
+                        if let Some((menu, _)) = session.as_mut() {
+                            menu.height = Some(height);
+                        }
+                        ui.emit(Event::Height { height })?;
+                    }
+                    Packet::Camera { camera } if session.is_some() && camera.valid() => {
+                        if let Some((menu, _)) = session.as_mut() {
+                            menu.camera = Some(camera.clone());
+                        }
+                        ui.emit(Event::Camera { camera })?;
+                    }
                     Packet::HomeShare { link, name } if session.is_some() => {
                         let allowed = ui
                             .link_id
@@ -229,7 +241,18 @@ async fn listen(mut channel: Channel, ui: &mut Interface, mut saved: bool) -> Re
                     Change::MenuIcon => icon = Some(request.slot),
                     Change::SetParam(ParamValue::Float(_))
                     | Change::PushHome(_, _)
-                    | Change::PushRoom(_, _) => {}
+                    | Change::PushRoom(_, _)
+                    | Change::SetHeight(_)
+                    | Change::SendChatbox(_)
+                    | Change::SetChatboxTyping(_)
+                    | Change::SetInputAxis(_, _)
+                    | Change::SetInputButton(_, _)
+                    | Change::SetCameraMode(_)
+                    | Change::TriggerCameraAction(_)
+                    | Change::SetCameraToggle(_, _)
+                    | Change::SetCameraSlider(_, _)
+                    | Change::SetDollyPlay(_)
+                    | Change::PlayDollyDelayed(_) => {}
                     _ => {
                         if let Some(change) = pending.as_mut() {
                             change.queue_release(request);

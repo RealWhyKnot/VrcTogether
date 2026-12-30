@@ -47,6 +47,8 @@ pub struct Settings {
     pub show_on_launch: bool,
     pub auto_updates: bool,
     pub pending_steam_user: Option<u32>,
+    pub pending_steam_home: bool,
+    pub pending_steam_launch: Option<bool>,
     pub settle_delay_ms: u64,
 }
 
@@ -65,6 +67,8 @@ impl Default for Settings {
             show_on_launch: true,
             auto_updates: true,
             pending_steam_user: None,
+            pending_steam_home: false,
+            pending_steam_launch: None,
             settle_delay_ms: 1200,
         }
     }
@@ -86,6 +90,8 @@ struct StoredSettings {
     show_on_launch: bool,
     auto_updates: bool,
     pending_steam_user: Option<u32>,
+    pending_steam_home: bool,
+    pending_steam_launch: Option<bool>,
     settle_delay_ms: u64,
 }
 
@@ -106,6 +112,8 @@ impl Default for StoredSettings {
             show_on_launch: base.show_on_launch,
             auto_updates: base.auto_updates,
             pending_steam_user: base.pending_steam_user,
+            pending_steam_home: base.pending_steam_home,
+            pending_steam_launch: base.pending_steam_launch,
             settle_delay_ms: base.settle_delay_ms,
         }
     }
@@ -224,6 +232,19 @@ impl Settings {
         self.add_home(value, name, true)
     }
 
+    pub fn clear_pending_steam_home(&mut self) {
+        self.pending_steam_home = false;
+        if self.pending_steam_launch.is_none() {
+            self.pending_steam_user = None;
+        }
+    }
+
+    pub fn clear_pending_steam(&mut self) {
+        self.pending_steam_user = None;
+        self.pending_steam_home = false;
+        self.pending_steam_launch = None;
+    }
+
     pub fn add_home(
         &mut self,
         value: &str,
@@ -246,7 +267,7 @@ impl Settings {
         }
         if activate || self.home.is_none() {
             if self.home.as_ref().is_none_or(|h| h.link != link) {
-                self.pending_steam_user = None;
+                self.clear_pending_steam_home();
             }
             self.home = Some(entry);
         }
@@ -279,7 +300,7 @@ impl Settings {
         }
         if self.home.as_ref().is_some_and(|h| h.link == *current) {
             if link != *current {
-                self.pending_steam_user = None;
+                self.clear_pending_steam_home();
             }
             self.home = Some(Home { link, name });
         }
@@ -294,7 +315,7 @@ impl Settings {
             .cloned()
             .ok_or("Choose a saved home first.")?;
         if self.home.as_ref().is_none_or(|h| h.link != found.link) {
-            self.pending_steam_user = None;
+            self.clear_pending_steam_home();
         }
         self.home = Some(found);
         Ok(())
@@ -310,7 +331,7 @@ impl Settings {
             self.homes.remove(index);
         }
         if removed_active {
-            self.pending_steam_user = None;
+            self.clear_pending_steam_home();
             self.home = self.homes.first().cloned();
             if self.home.is_none() {
                 self.redirect_home = false;
@@ -323,7 +344,7 @@ impl Settings {
         if let Some(active) = self.home.take() {
             self.homes.retain(|h| h.link != active.link);
         }
-        self.pending_steam_user = None;
+        self.clear_pending_steam_home();
         self.home = self.homes.first().cloned();
         if self.home.is_none() {
             self.redirect_home = false;
@@ -357,8 +378,19 @@ impl Settings {
         if (self.open_invites || self.auto_accept_requests) && self.friends.is_empty() {
             return Err("Add a friend first.");
         }
-        if (self.redirect_home || self.pending_steam_user.is_some()) && self.home.is_none() {
+        if (self.redirect_home || self.pending_steam_home) && self.home.is_none() {
             return Err("Choose a home instance first.");
+        }
+        if self.pending_steam_user.is_none()
+            && (self.pending_steam_home || self.pending_steam_launch.is_some())
+        {
+            return Err("Check the delay and Steam account in settings.");
+        }
+        if self.pending_steam_user.is_some()
+            && !self.pending_steam_home
+            && self.pending_steam_launch.is_none()
+        {
+            return Err("Check the delay and Steam account in settings.");
         }
         if !(1..=60_000).contains(&self.settle_delay_ms) || self.pending_steam_user == Some(0) {
             return Err("Check the delay and Steam account in settings.");
@@ -386,6 +418,8 @@ impl Settings {
         } else if let Some(first) = stored.homes.first().cloned() {
             stored.home = Some(first);
         }
+        let pending_steam_home = stored.pending_steam_home
+            || (stored.pending_steam_user.is_some() && stored.pending_steam_launch.is_none());
         let settings = Self {
             party_enabled: stored.party_enabled,
             home_enabled: stored.home_enabled,
@@ -399,6 +433,8 @@ impl Settings {
             show_on_launch: stored.show_on_launch,
             auto_updates: stored.auto_updates,
             pending_steam_user: stored.pending_steam_user,
+            pending_steam_home,
+            pending_steam_launch: stored.pending_steam_launch,
             settle_delay_ms: stored.settle_delay_ms,
         };
         settings

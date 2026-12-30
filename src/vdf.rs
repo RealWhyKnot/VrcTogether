@@ -5,13 +5,26 @@ use crate::{
 use std::{
     io::{self, Write},
     ops::Range,
-    path::Path,
+    path::{Path, PathBuf},
 };
 use tempfile::NamedTempFile;
 
+pub const LAUNCH_FLAG: &str = "--launch-with-game";
 const LIMIT: usize = 32 * 1024 * 1024;
 const FORMAT: &str = "Steam’s localconfig.vdf has an unexpected format.";
 const MISSING: &str = "Open VRChat from Steam once, then try again.";
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum WrapperOp {
+    Set(PathBuf),
+    Clear,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SteamOptions {
+    pub home: Option<Launch>,
+    pub wrapper: Option<WrapperOp>,
+}
 
 struct Reader<'config> {
     text: &'config str,
@@ -185,6 +198,207 @@ fn replace_link(options: &str, url: &str) -> String {
     }
 }
 
+fn vdf_unescape(raw: &str) -> Result<String, &'static str> {
+    let mut out = String::with_capacity(raw.len());
+    let mut chars = raw.chars();
+    while let Some(c) = chars.next() {
+        if c == '\\' {
+            let next = chars.next().ok_or(FORMAT)?;
+            match next {
+                '\\' => out.push('\\'),
+                '"' => out.push('"'),
+                'n' => out.push('\n'),
+                't' => out.push('\t'),
+                other => {
+                    out.push('\\');
+                    out.push(other);
+                }
+            }
+        } else {
+            out.push(c);
+        }
+    }
+    Ok(out)
+}
+
+fn vdf_escape(text: &str) -> Result<String, &'static str> {
+    if text.chars().any(|c| c.is_control()) {
+        return Err(FORMAT);
+    }
+    let mut out = String::with_capacity(text.len() + 16);
+    for c in text.chars() {
+        if c == '\\' || c == '"' {
+            out.push('\\');
+        }
+        out.push(c);
+    }
+    Ok(out)
+}
+
+fn split_args(plain: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut current = String::new();
+    let mut in_quotes = false;
+    for c in plain.chars() {
+        if c == '"' {
+            in_quotes = !in_quotes;
+            current.push(c);
+        } else if c.is_ascii_whitespace() && !in_quotes {
+            if !current.is_empty() {
+                out.push(std::mem::take(&mut current));
+            }
+        } else {
+            current.push(c);
+        }
+    }
+    if !current.is_empty() {
+        out.push(current);
+    }
+    out
+}
+
+fn unquote(token: &str) -> &str {
+    token
+        .strip_prefix('"')
+        .and_then(|s| s.strip_suffix('"'))
+        .unwrap_or(token)
+}
+
+fn is_launch_flag(token: &str) -> bool {
+    unquote(token).eq_ignore_ascii_case(LAUNCH_FLAG)
+}
+
+fn is_command_token(token: &str) -> bool {
+    unquote(token).eq_ignore_ascii_case("%command%")
+}
+
+fn same_exe(token: &str, exe: &Path) -> bool {
+    let Some(target) = exe.to_str() else {
+        return false;
+    };
+    let normalize = |s: &str| s.replace('/', "\\").to_ascii_lowercase();
+    normalize(unquote(token)) == normalize(target)
+}
+
+fn apply_wrapper(raw: &str, op: &WrapperOp) -> Result<String, &'static str> {
+    let plain = vdf_unescape(raw)?;
+    let tokens = split_args(&plain);
+    let mut kept = Vec::with_capacity(tokens.len());
+    let mut i = 0;
+    while i < tokens.len() {
+        if i + 1 < tokens.len() && is_launch_flag(&tokens[i + 1]) {
+            i += 2;
+            continue;
+        }
+        if is_launch_flag(&tokens[i]) {
+            i += 1;
+            continue;
+        }
+        kept.push(tokens[i].clone());
+        i += 1;
+    }
+    let result_tokens = match op {
+        WrapperOp::Set(exe) => {
+            let exe_str = exe.to_str().ok_or(FORMAT)?;
+            if exe_str.is_empty() || exe_str.contains('"') || exe_str.chars().any(char::is_control)
+            {
+                return Err(FORMAT);
+            }
+            let quoted = format!("\"{exe_str}\"");
+            let has_command = kept.iter().any(|t| is_command_token(t));
+            let mut out = Vec::with_capacity(kept.len() + 3);
+            out.push(quoted);
+            out.push(LAUNCH_FLAG.to_owned());
+            if !has_command {
+                out.push("%command%".to_owned());
+            }
+            out.extend(kept);
+            out
+        }
+        WrapperOp::Clear => {
+            if kept.first().is_some_and(|t| is_command_token(t)) {
+                kept.remove(0);
+            }
+            kept
+        }
+    };
+    vdf_escape(&result_tokens.join(" "))
+}
+
+pub fn has_wrapper(input: &str, exe: &Path) -> Result<bool, &'static str> {
+    let mut reader = Reader {
+        text: input,
+        pos: usize::from(input.starts_with('\u{feff}')) * 3,
+        close: None,
+        options: None,
+    };
+    reader.scan()?;
+    let Some(range) = reader.options else {
+        return Ok(false);
+    };
+    let plain = vdf_unescape(&input[range])?;
+    let tokens = split_args(&plain);
+    for idx in 0..tokens.len().saturating_sub(1) {
+        if same_exe(&tokens[idx], exe) && is_launch_flag(&tokens[idx + 1]) {
+            return Ok(tokens[idx + 2..].iter().any(|t| is_command_token(t)));
+        }
+    }
+    Ok(false)
+}
+
+pub fn is_wrapper_installed(path: &Path, exe: &Path) -> io::Result<bool> {
+    let current = read_bounded(path, LIMIT)?;
+    has_wrapper(&current, exe).map_err(io::Error::other)
+}
+
+pub fn update_options(input: &str, options: &SteamOptions) -> Result<String, &'static str> {
+    if options.wrapper.is_none() {
+        if let Some(link) = &options.home {
+            return update(input, link);
+        }
+        let mut reader = Reader {
+            text: input,
+            pos: usize::from(input.starts_with('\u{feff}')) * 3,
+            close: None,
+            options: None,
+        };
+        reader.scan()?;
+        return Ok(input.to_owned());
+    }
+    let mut reader = Reader {
+        text: input,
+        pos: usize::from(input.starts_with('\u{feff}')) * 3,
+        close: None,
+        options: None,
+    };
+    let close = reader.scan()?;
+    let current_raw = reader.options.clone().map_or("", |r| &input[r]);
+    let mut next_raw = match &options.wrapper {
+        Some(op) => apply_wrapper(current_raw, op)?,
+        None => current_raw.to_owned(),
+    };
+    if let Some(link) = &options.home {
+        next_raw = replace_link(&next_raw, &link.url());
+    }
+    let mut result = input.to_owned();
+    if let Some(range) = reader.options {
+        result.replace_range(range, &next_raw);
+    } else if !next_raw.is_empty() {
+        let line_start = input[..close].rfind('\n').map_or(0, |p| p + 1);
+        let indent = &input[line_start..close];
+        let newline = if input.contains("\r\n") { "\r\n" } else { "\n" };
+        if indent.trim().is_empty() {
+            result.insert_str(
+                line_start,
+                &format!("{indent}\t\"LaunchOptions\"\t\t\"{next_raw}\"{newline}"),
+            );
+        } else {
+            result.insert_str(close, &format!(" \"LaunchOptions\" \"{next_raw}\" "));
+        }
+    }
+    Ok(result)
+}
+
 pub fn update(input: &str, link: &Launch) -> Result<String, &'static str> {
     let mut reader = Reader {
         text: input,
@@ -218,9 +432,24 @@ pub fn needs_change(path: &Path, link: &Launch) -> io::Result<bool> {
     Ok(update(&current, link).map_err(io::Error::other)? != current)
 }
 
-pub fn apply(path: &Path, link: &Launch) -> io::Result<bool> {
+pub fn needs_options_change(path: &Path, options: &SteamOptions) -> io::Result<bool> {
     let current = read_bounded(path, LIMIT)?;
-    let updated = update(&current, link).map_err(io::Error::other)?;
+    Ok(update_options(&current, options).map_err(io::Error::other)? != current)
+}
+
+pub fn apply(path: &Path, link: &Launch) -> io::Result<bool> {
+    apply_options(
+        path,
+        &SteamOptions {
+            home: Some(link.clone()),
+            wrapper: None,
+        },
+    )
+}
+
+pub fn apply_options(path: &Path, options: &SteamOptions) -> io::Result<bool> {
+    let current = read_bounded(path, LIMIT)?;
+    let updated = update_options(&current, options).map_err(io::Error::other)?;
     if current == updated {
         return Ok(false);
     }

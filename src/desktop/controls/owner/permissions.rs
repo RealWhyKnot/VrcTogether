@@ -5,21 +5,23 @@ use super::super::{
     remember::{Access, WRONG_USER},
 };
 use super::{
-    Account, Action, Channel, Event, INVALID, Interface, Link, Packet, Pending, PublicAccess,
-    Publish, Result, Sharing, Timing, catalog, osc,
+    Account, Action, Channel, Event, INVALID, Interface, Link, OscAccess, Packet, Pending,
+    PublicAccess, Publish, Result, Sharing, catalog, osc,
 };
 use std::{collections::HashSet, sync::Arc, time::Duration};
 use vrctogether::{
-    api::{Avatar, Library, MAX_AVATARS},
+    api::{Avatar, MAX_AVATARS},
     links::AvatarId,
 };
 
-const CHOOSE: &str = "Choose toggles or allow avatar changes.";
+const CHOOSE: &str = "Choose at least one control or avatar option to share.";
 
+#[derive(Clone, Copy)]
 struct GrantScope {
     all_toggles: bool,
     avatars: bool,
     public: PublicAccess,
+    osc: OscAccess,
 }
 
 impl Sharing {
@@ -116,7 +118,7 @@ impl Sharing {
             Err(error) if work == Work::Owner => return ui.error(public::message(error)),
             Err(error) => return Self::reply(ui, channel, error).await,
         };
-        if work != Work::Wear {
+        if !matches!(work, Work::Wear | Work::WearFavorite) {
             return self
                 .apply_edit(ui, Some(channel), Edit::Add(avatar), work == Work::Friend)
                 .await;
@@ -125,7 +127,21 @@ impl Sharing {
         if !ui.actions.is_empty() {
             return Self::reply(ui, channel, Feedback::Wait).await;
         }
-        if let Err(error) = self.public.select(ui, &avatar).await {
+        let select_res = if work == Work::WearFavorite {
+            let allowed = self.owned_enabled
+                && self
+                    .library
+                    .as_ref()
+                    .is_some_and(|l| l.avatars.iter().any(|a| a.id == avatar.id && a.favorite));
+            if !allowed {
+                Err(Feedback::Denied)
+            } else {
+                self.public.select_favorite(ui, &avatar.id).await
+            }
+        } else {
+            self.public.select(ui, &avatar).await
+        };
+        if let Err(error) = select_res {
             return Self::reply(ui, channel, error).await;
         }
         self.wearing(ui, channel, avatar.id).await
@@ -147,6 +163,7 @@ impl Sharing {
         live: bool,
         avatars: bool,
         public: PublicAccess,
+        osc: OscAccess,
     ) -> Result<()> {
         ui.emit(Event::Choose {
             avatar: self.snapshot.id.clone(),
@@ -160,13 +177,19 @@ impl Sharing {
             all_toggles: self.all_toggles,
             avatars,
             public,
+            osc,
             items: self.public.items(),
             live,
             revision: self.revision,
         })
     }
 
-    fn select(&mut self, names: Vec<String>, revision: u32, scope: GrantScope) -> Result<()> {
+    fn validate_selection(
+        &self,
+        names: Vec<String>,
+        revision: u32,
+        scope: GrantScope,
+    ) -> Result<Vec<String>> {
         if revision != self.revision
             || (!scope.all_toggles && names.len() > self.snapshot.toggles.len())
         {
@@ -185,11 +208,27 @@ impl Sharing {
             names
         };
         self.public.validate(scope.public)?;
-        if selected.is_empty() && !scope.avatars && !scope.public.share && !self.remembered {
+        if selected.is_empty()
+            && !scope.avatars
+            && !self.public.has_controls(scope.public)
+            && !scope.osc.any()
+            && !self.remembered
+        {
             return Err(CHOOSE.into());
         }
+        Ok(selected)
+    }
+
+    fn commit_selection(&mut self, selected: Vec<String>, scope: GrantScope) {
         self.all_toggles = scope.all_toggles;
         self.selected = selected;
+        self.osc = scope.osc;
+        self.extras.release_for_revoked(&self.device, self.osc);
+    }
+
+    fn select(&mut self, names: Vec<String>, revision: u32, scope: GrantScope) -> Result<()> {
+        let selected = self.validate_selection(names, revision, scope)?;
+        self.commit_selection(selected, scope);
         Ok(())
     }
 
@@ -198,7 +237,7 @@ impl Sharing {
         ui: &mut Interface,
         account: Option<&Account>,
     ) -> Result<()> {
-        self.choose(ui, false, self.owned(), self.public.access)?;
+        self.choose(ui, false, self.owned(), self.public.access, self.osc)?;
         let mut poll = tokio::time::interval(Duration::from_secs(2));
         poll.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         poll.tick().await;
@@ -208,31 +247,11 @@ impl Sharing {
                 _ = poll.tick() => {
                     if let Ok(next) = self.device.snapshot().await {
                         let switched = next.id != self.snapshot.id;
-                        let toggles_changed = !next.toggles.keys().eq(self.snapshot.toggles.keys());
-                        if switched || toggles_changed {
-                            if self.all_toggles {
-                                self.selected = next.toggles.keys().cloned().collect();
-                            } else if self.remembered {
-                                if let Ok(Some(link)) = ui
-                                    .link_id
-                                    .as_deref()
-                                    .map_or_else(|| ui.store.link(), |id| ui.store.get(id))
-                                    && let Some(access) = link.access.as_ref()
-                                {
-                                    self.selected = access.selection(&next);
-                                } else if switched {
-                                    self.selected.clear();
-                                } else {
-                                    self.selected.retain(|name| next.toggles.contains_key(name));
-                                }
-                            } else if switched {
-                                self.selected.clear();
-                            } else {
-                                self.selected.retain(|name| next.toggles.contains_key(name));
-                            }
+                        if switched || !next.toggles.keys().eq(self.snapshot.toggles.keys()) {
+                            self.reconcile_selection(ui, &next, switched);
                             self.snapshot = next;
                             self.revision += 1;
-                            self.choose(ui, false, self.owned(), self.public.access)?;
+                            self.choose(ui, false, self.owned(), self.public.access, self.osc)?;
                         }
                     }
                     if !self.public.busy() && self.public.reload_if_changed(ui).await? {
@@ -250,6 +269,7 @@ impl Sharing {
                 all_toggles,
                 avatars,
                 public,
+                osc,
                 revision,
             }) = action
             {
@@ -262,6 +282,7 @@ impl Sharing {
                 }
                 let next = self.device.snapshot().await?;
                 self.all_toggles = all_toggles;
+                self.osc = osc;
                 self.selected = if all_toggles {
                     next.toggles.keys().cloned().collect()
                 } else {
@@ -281,6 +302,7 @@ impl Sharing {
                     false,
                     avatars && (account.is_some() || self.owned()),
                     public,
+                    osc,
                 )?;
                 continue;
             }
@@ -289,6 +311,7 @@ impl Sharing {
                 all_toggles,
                 avatars,
                 public,
+                osc,
                 revision,
             }) = action
             else {
@@ -301,6 +324,7 @@ impl Sharing {
                     all_toggles,
                     avatars,
                     public,
+                    osc,
                 },
             ) {
                 ui.error(message)?;
@@ -317,7 +341,7 @@ impl Sharing {
                 let library = match catalog::load(account, &self.snapshot.id).await {
                     Ok(library) if !library.avatars.is_empty() => library,
                     result => {
-                        self.choose(ui, false, false, public)?;
+                        self.choose(ui, false, false, public, osc)?;
                         ui.error(result.err().unwrap_or_else(|| catalog::EMPTY.into()))?;
                         continue;
                     }
@@ -369,6 +393,7 @@ impl Sharing {
         access.public = self.public.access;
         access.all_toggles = self.all_toggles;
         access.owned = self.owned_enabled;
+        access.osc = self.osc;
         access.update(&self.snapshot.id, &self.selected, self.library.as_deref());
         ui.store.upsert(link, &ui.permission).await
     }
@@ -405,6 +430,12 @@ impl Sharing {
         self.menu_icons = loaded.icons;
         let expression_menu = (!loaded.menu.items.is_empty()).then_some(loaded.menu);
         getrandom::fill(&mut self.grant).map_err(|_| INVALID)?;
+        let camera = if self.osc.camera {
+            self.device.camera_snapshot().await
+        } else {
+            None
+        };
+        let height = self.effective_height();
         let packet = if (self.library.is_some() || self.public.can_add())
             && matches!(update, Publish::Refresh)
         {
@@ -423,6 +454,9 @@ impl Sharing {
                 added: matches!(update, Publish::Edited { friend: true }),
                 avatars_pending: self.owned_enabled && !self.has_owned_library(),
                 expression_menu,
+                osc: self.osc,
+                height,
+                camera: camera.clone(),
             };
             if let Some(library) = &self.library {
                 menu.avatars = library
@@ -433,6 +467,7 @@ impl Sharing {
                         purchased: avatar.purchased,
                         preview: avatar.has_image(),
                         public: avatar.public,
+                        favorite: avatar.favorite,
                     })
                     .collect();
             }
@@ -451,6 +486,8 @@ impl Sharing {
                 menu,
             }
         };
+        self.extras.last_height = height;
+        self.extras.last_camera = camera;
         self.public.cancel();
         self.previews.cancel();
         self.floats.clear();
@@ -466,9 +503,14 @@ impl Sharing {
         if matches!(update, Publish::Edited { .. } | Publish::Catalog) {
             self.list_event(ui)?;
         } else {
-            self.choose(ui, true, self.owned(), self.public.access)?;
+            self.choose(ui, true, self.owned(), self.public.access, self.osc)?;
         }
+        let sent_selection = matches!(packet, Packet::Selection { .. });
         packet.send(channel).await?;
+        if sent_selection && let Some(h) = height {
+            ui.emit(Event::Height { height: h })?;
+            Packet::Height { height: h }.send(channel).await?;
+        }
         self.publish_looks(ui, Some(channel)).await
     }
 
@@ -493,37 +535,40 @@ impl Sharing {
             all_toggles,
             avatars,
             public,
+            osc,
             revision,
         } = action
         else {
             return Err(INVALID.into());
         };
-        if revision != self.revision {
-            return ui.error(osc::CHANGED);
-        }
+        let scope = GrantScope {
+            all_toggles,
+            avatars,
+            public,
+            osc,
+        };
+        let selected = match self.validate_selection(selection, revision, scope) {
+            Ok(selected) => selected,
+            Err(message) => return ui.error(message),
+        };
         let added = if avatars
             && !self.has_owned_library()
             && (account.is_some() || !self.owned_enabled)
         {
-            match catalog::connected(account, &self.snapshot.id, channel).await {
+            self.extras.release_for_revoked(&self.device, osc);
+            match self.load_connected_library(ui, channel, account).await? {
                 Ok(library) if !library.avatars.is_empty() => Some(Arc::new(library)),
                 result => return ui.error(result.err().unwrap_or_else(|| catalog::EMPTY.into())),
             }
         } else {
             None
         };
-        if let Err(message) = self.select(
-            selection,
-            revision,
-            GrantScope {
-                all_toggles,
-                avatars,
-                public,
-            },
-        ) {
-            return ui.error(message);
-        }
-        let fresh = avatars != self.owned() || public != self.public.access || added.is_some();
+        let osc_changed = osc != self.osc;
+        self.commit_selection(selected, scope);
+        let fresh = avatars != self.owned()
+            || public != self.public.access
+            || osc_changed
+            || added.is_some();
         if fresh {
             self.auto_refresh.reset(tokio::time::Instant::now());
             self.previews.clear();
@@ -549,32 +594,4 @@ impl Sharing {
         )
         .await
     }
-}
-
-pub(in super::super) async fn edit(
-    endpoint: osc::Endpoint,
-    account: Option<Account>,
-    link: Arc<Link>,
-    ui: &mut Interface,
-) -> Result<()> {
-    let access = link.access.as_ref().ok_or(INVALID)?;
-    link.check(ui.user.as_ref())?;
-    let mut sharing = Sharing::open(endpoint, ui, account.as_ref(), Timing::DEFAULT).await?;
-    sharing.remembered = true;
-    sharing.all_toggles = access.all_toggles;
-    sharing.owned_enabled = access.allows_owned();
-    sharing.selected = access.selection(&sharing.snapshot);
-    sharing.public.access = access.public;
-    if !access.avatars.is_empty() {
-        let library = Library::from_avatars(access.avatars.clone(), None)
-            .map_err(vrctogether::api::Failure::message)?;
-        sharing.library = Some(Arc::new(library));
-    }
-    let had_owned = sharing.has_owned_library();
-    sharing.prepare(ui, account.as_ref()).await?;
-    if had_owned {
-        sharing.refresh_owned_for_edit(account.as_ref()).await?;
-    }
-    sharing.save(ui, false).await?;
-    Ok(())
 }

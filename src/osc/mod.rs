@@ -1,12 +1,23 @@
+mod camera;
+mod extras;
+mod query;
+
+pub use camera::{CameraAction, CameraSlider, CameraState, CameraToggle};
+pub use extras::{
+    ChatboxMessage, DEFAULT_EYE_HEIGHT, DEFAULT_MAX_EYE_HEIGHT, DEFAULT_MIN_EYE_HEIGHT,
+    HeightState, InputAxis, InputButton, MAX_CHATBOX_CHARS, MAX_CHATBOX_LINES, MAX_EYE_HEIGHT,
+    MIN_EYE_HEIGHT, sanitize_chatbox,
+};
+
 use crate::{
     config::is_unsafe_text_char,
     links::{AvatarId, UserId},
     net::bounded,
 };
 use netstat2::{AddressFamilyFlags, ProtocolFlags, ProtocolSocketInfo, TcpState};
+use query::{HeightMetrics, Node};
 use reqwest::{Client, redirect::Policy};
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 use std::{
     collections::BTreeMap,
     fs::File,
@@ -153,117 +164,6 @@ impl Endpoint {
     }
 }
 
-#[derive(Deserialize)]
-struct Node {
-    #[serde(rename = "FULL_PATH", default)]
-    path: String,
-    #[serde(rename = "CONTENTS")]
-    children: Option<BTreeMap<String, Self>>,
-    #[serde(rename = "TYPE")]
-    kind: Option<String>,
-    #[serde(rename = "ACCESS")]
-    access: Option<u8>,
-    #[serde(rename = "VALUE")]
-    value: Option<Vec<Value>>,
-}
-
-impl Node {
-    fn scalar(&self) -> Option<&Value> {
-        let [value] = self.value.as_deref()? else {
-            return None;
-        };
-        Some(value)
-    }
-
-    fn avatar_id(&self) -> Option<AvatarId> {
-        if self.path != "/avatar/change" {
-            return None;
-        }
-        AvatarId::parse(self.scalar()?.as_str()?)
-    }
-
-    fn collect(
-        &self,
-        toggles: &mut BTreeMap<String, bool>,
-        params: &mut BTreeMap<String, ParamValue>,
-    ) -> Result<(), &'static str> {
-        if self.access == Some(3)
-            && let Some(name) = self
-                .path
-                .strip_prefix(PREFIX)
-                .filter(|name| valid_toggle(name))
-            && let Some(scalar) = self.scalar()
-        {
-            match self.kind.as_deref() {
-                Some("T" | "F") => {
-                    if let Some(value) = boolean(scalar)
-                        && (toggles.len() >= 8192
-                            || toggles.insert(name.into(), value).is_some()
-                            || params.len() >= 8192
-                            || params
-                                .insert(name.into(), ParamValue::Bool(value))
-                                .is_some())
-                    {
-                        return Err(UNREADABLE);
-                    }
-                }
-                Some("i") => {
-                    if let Some(value) = integer(scalar)
-                        && (params.len() >= 8192
-                            || params.insert(name.into(), ParamValue::Int(value)).is_some())
-                    {
-                        return Err(UNREADABLE);
-                    }
-                }
-                Some("f") => {
-                    if let Some(value) = float_val(scalar)
-                        && (params.len() >= 8192
-                            || params
-                                .insert(name.into(), ParamValue::Float(value))
-                                .is_some())
-                    {
-                        return Err(UNREADABLE);
-                    }
-                }
-                _ => {}
-            }
-        }
-        if let Some(children) = &self.children {
-            for child in children.values() {
-                child.collect(toggles, params)?;
-            }
-        }
-        Ok(())
-    }
-}
-
-fn boolean(value: &Value) -> Option<bool> {
-    match value.as_bool() {
-        Some(v) => Some(v),
-        None => match value.as_u64()? {
-            0 => Some(false),
-            1 => Some(true),
-            _ => None,
-        },
-    }
-}
-
-fn integer(value: &Value) -> Option<i32> {
-    if let Some(v) = value.as_i64() {
-        return i32::try_from(v).ok();
-    }
-    if let Some(v) = value.as_u64() {
-        return i32::try_from(v).ok();
-    }
-    None
-}
-
-fn float_val(value: &Value) -> Option<f32> {
-    serde_json::from_value::<f32>(value.clone())
-        .ok()
-        .filter(|v| v.is_finite())
-}
-
 pub fn sanitize_param_name(name: &str) -> String {
     let mut out = String::with_capacity(name.len());
     let mut in_space = false;
@@ -405,6 +305,7 @@ pub struct Snapshot {
     pub id: AvatarId,
     pub toggles: BTreeMap<String, bool>,
     pub params: BTreeMap<String, ParamValue>,
+    pub height: Option<HeightState>,
 }
 
 pub struct Device {
@@ -436,8 +337,8 @@ impl Device {
         })
     }
 
-    async fn query(&self, node: &str) -> Result<Node, &'static str> {
-        let url = format!("http://127.0.0.1:{}/avatar{node}", self.endpoint.query);
+    async fn query_path(&self, path: &str) -> Result<Node, &'static str> {
+        let url = format!("http://127.0.0.1:{}{path}", self.endpoint.query);
         let response = self.client.get(url).send().await.map_err(|_| NO_OSC)?;
         if !response.status().is_success() {
             return Err(UNREADABLE);
@@ -446,14 +347,20 @@ impl Device {
         serde_json::from_slice(&data).map_err(|_| UNREADABLE)
     }
 
+    async fn query(&self, node: &str) -> Result<Node, &'static str> {
+        self.query_path(&format!("/avatar{node}")).await
+    }
+
     async fn current(&self) -> Result<AvatarId, &'static str> {
         self.query("/change").await?.avatar_id().ok_or(UNREADABLE)
     }
 
     pub async fn snapshot(&self) -> Result<Snapshot, &'static str> {
+        let mut metrics = HeightMetrics::default();
         let (id, parameters) = match self.query("").await {
             Ok(avatar) if avatar.path == "/avatar" => {
                 let mut nodes = avatar.children.ok_or(UNREADABLE)?;
+                metrics.read_avatar_children(&nodes);
                 let id = nodes
                     .get("change")
                     .and_then(Node::avatar_id)
@@ -477,13 +384,21 @@ impl Device {
             if parameters.path != "/avatar/parameters" {
                 return Err(UNREADABLE);
             }
-            parameters.collect(&mut toggles, &mut params)?;
+            parameters.collect(&mut toggles, &mut params, &mut metrics)?;
         }
         Ok(Snapshot {
             id,
             toggles,
             params,
+            height: metrics.build(),
         })
+    }
+
+    pub async fn camera_snapshot(&self) -> Option<CameraState> {
+        let node = self.query_path("/usercamera").await.ok()?;
+        let mut state = CameraState::default();
+        node.collect_camera(&mut state);
+        state.valid().then_some(state)
     }
 
     pub async fn check(&self, avatar: &AvatarId) -> Result<(), &'static str> {
@@ -539,14 +454,14 @@ impl Device {
         self.send(&bytes)
     }
 
-    fn send(&self, bytes: &[u8]) -> Result<(), &'static str> {
+    pub(super) fn send(&self, bytes: &[u8]) -> Result<(), &'static str> {
         (self.socket.send(bytes).ok() == Some(bytes.len()))
             .then_some(())
             .ok_or(NO_OSC)
     }
 }
 
-fn push_string(bytes: &mut Vec<u8>, value: &str) {
+pub(super) fn push_string(bytes: &mut Vec<u8>, value: &str) {
     bytes.extend_from_slice(value.as_bytes());
     bytes.resize((bytes.len() + 1).next_multiple_of(4), 0);
 }

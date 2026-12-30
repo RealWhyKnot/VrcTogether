@@ -77,6 +77,9 @@ pub struct View {
     pub invite_progress: Option<Progress>,
     pub opening: bool,
     pub startup: bool,
+    pub launch_with_game: bool,
+    pub pending_steam_home: bool,
+    pub pending_steam_launch: Option<bool>,
     pub feedback: Option<Notice>,
     pub account: Option<String>,
     pub account_error: Option<String>,
@@ -263,6 +266,9 @@ impl Controller {
             invite_progress,
             opening: self.opening.busy(),
             startup: self.startup,
+            launch_with_game: self.launch_with_game,
+            pending_steam_home: self.cfg.pending_steam_home,
+            pending_steam_launch: self.cfg.pending_steam_launch,
             feedback: if let Some(message) = self.process_error {
                 Some(Notice {
                     text: message.into(),

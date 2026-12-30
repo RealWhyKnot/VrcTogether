@@ -6,6 +6,7 @@ use std::{
     sync::{Mutex, PoisonError},
     time::{Duration, SystemTime},
 };
+use vrctogether::vdf::{SteamOptions, WrapperOp};
 
 const LOG_MAX_BYTES: u64 = 2 * 1024 * 1024;
 const LOG_MAX_BACKUPS: usize = 3;
@@ -131,7 +132,9 @@ impl Controller {
     pub fn save(&mut self, next: Settings) -> Result<(), &'static str> {
         if self.steam.busy()
             && (next.home != self.cfg.home
-                || next.pending_steam_user != self.cfg.pending_steam_user)
+                || next.pending_steam_user != self.cfg.pending_steam_user
+                || next.pending_steam_home != self.cfg.pending_steam_home
+                || next.pending_steam_launch != self.cfg.pending_steam_launch)
         {
             return Err("Wait for Steam to finish updating.");
         }
@@ -221,6 +224,8 @@ impl Controller {
             self.updates.cancel();
         }
         if self.cfg.pending_steam_user != next.pending_steam_user
+            || self.cfg.pending_steam_home != next.pending_steam_home
+            || self.cfg.pending_steam_launch != next.pending_steam_launch
             || self.cfg.home_enabled != next.home_enabled
         {
             self.steam_message = None;
@@ -258,11 +263,30 @@ impl Controller {
     }
 
     pub fn steam_tick(&mut self, running: bool) {
-        let (Some(user), Some(home)) = (self.cfg.pending_steam_user, self.cfg.home.as_ref()) else {
+        let Some(user) = self.cfg.pending_steam_user else {
             return;
         };
-        if !self.cfg.home_enabled
-            || self.config_error.is_some()
+        let home = (self.cfg.pending_steam_home && self.cfg.home_enabled)
+            .then(|| self.cfg.home.as_ref().map(|h| h.link.clone()))
+            .flatten();
+        let wrapper = match self.cfg.pending_steam_launch {
+            Some(true) => match steam::current_exe() {
+                Ok(exe) => Some(WrapperOp::Set(exe)),
+                Err(msg) => {
+                    self.steam_message = Some(Notice {
+                        text: msg.into(),
+                        error: true,
+                    });
+                    return;
+                }
+            },
+            Some(false) => Some(WrapperOp::Clear),
+            None => None,
+        };
+        if home.is_none() && wrapper.is_none() {
+            return;
+        }
+        if self.config_error.is_some()
             || self.steam.busy()
             || self.game.is_some()
             || (running && !steam::idle())
@@ -281,7 +305,8 @@ impl Controller {
             }
             self.steam_checked = Some(Instant::now());
             self.steam_idle = None;
-            self.steam.start(steam::apply(user, home.link.clone()));
+            self.steam
+                .start(steam::apply(user, SteamOptions { home, wrapper }));
         }
     }
 
@@ -295,8 +320,9 @@ impl Controller {
                 steam::Outcome::Applied | steam::Outcome::AppliedRestartFailed
             ) {
                 let mut cfg = self.cfg.clone();
-                cfg.pending_steam_user = None;
+                cfg.clear_pending_steam();
                 self.save(cfg)?;
+                self.launch_with_game = steam::launch_with_game_installed();
             }
             Ok(state)
         });

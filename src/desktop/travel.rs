@@ -495,19 +495,25 @@ impl Controller {
                 }
                 self.advance_wave(false);
             }
-            match action {
-                Some(Action::Home) => self.pending_action = action,
-                Some(Action::Open(_)) if !matches!(self.pending_action, Some(Action::Home)) => {
-                    self.pending_action = action;
+            if self.auth.account.is_some() {
+                match action {
+                    Some(Action::Home) => self.pending_action = action,
+                    Some(Action::Open(_)) if !matches!(self.pending_action, Some(Action::Home)) => {
+                        self.pending_action = action;
+                    }
+                    Some(Action::Invite) if self.pending_action.is_none() => {
+                        self.pending_action = action;
+                    }
+                    _ => {}
                 }
-                Some(Action::Invite) if self.pending_action.is_none() => {
-                    self.pending_action = action;
-                }
-                _ => {}
             }
         }
         if batch.more {
             return true;
+        }
+        if self.auth.account.is_none() {
+            self.pending_action = None;
+            return false;
         }
         match self.pending_action.take() {
             Some(Action::Home) if self.cfg.home_enabled && self.cfg.redirect_home => {

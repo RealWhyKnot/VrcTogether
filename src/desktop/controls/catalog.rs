@@ -11,7 +11,7 @@ use vrctogether::{
 };
 
 pub(super) type Account = (Api, UserId);
-pub(super) const EMPTY: &str = "No uploaded or purchased avatars found.";
+pub(super) const EMPTY: &str = "No uploaded, purchased, or favorited avatars found.";
 const ACCOUNT: &str = "Sign in to the same account you’re using in VRChat.";
 
 pub(super) async fn load(account: Option<&Account>, current: &AvatarId) -> Result<Library> {
@@ -29,13 +29,13 @@ pub(super) async fn connected(
     account: Option<&Account>,
     current: &AvatarId,
     channel: &mut Channel,
-) -> Result<Library> {
+) -> Result<std::result::Result<Library, String>> {
     let request = load(account, current);
     tokio::pin!(request);
     let mut heartbeat = protocol::heartbeat();
     loop {
         tokio::select! {
-            result = &mut request => return result,
+            result = &mut request => return Ok(result),
             _ = heartbeat.tick() => channel.send(&[0]).await?,
             frame = channel.receive() => {
                 let bytes = frame?;
@@ -69,7 +69,7 @@ pub(super) async fn restore(
         if user != &access.user {
             return Err(WRONG_USER.into());
         }
-        match connected(account, current, channel).await {
+        match connected(account, current, channel).await? {
             Ok(library) => {
                 if !access.owned || access.avatars != library.avatars {
                     let mut refreshed = link.clone();

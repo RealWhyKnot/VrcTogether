@@ -27,6 +27,7 @@ pub(super) enum Work {
     Owner,
     Friend,
     Wear,
+    WearFavorite,
 }
 
 pub(super) enum Edit {
@@ -137,11 +138,27 @@ impl Roster {
         Ok(())
     }
 
+    pub fn has_controls(&self, access: PublicAccess) -> bool {
+        access.share
+            && self.account.is_some()
+            && !self.locked
+            && (access.add || !self.items.is_empty())
+    }
+
     pub fn validate(&self, next: PublicAccess) -> Result<()> {
         if next.add && !next.share {
             return Err(SIGN_IN.into());
         }
         if (!next.share || self.access.share) && (!next.add || self.access.add) {
+            if next.share
+                && !next.add
+                && self.access.add
+                && self.account.is_some()
+                && !self.locked
+                && self.items.is_empty()
+            {
+                return Err("Add a public avatar or allow your friend to add one.".into());
+            }
             return Ok(());
         }
         self.check_storage()?;
@@ -200,7 +217,8 @@ impl Roster {
         current: &AvatarId,
     ) -> std::result::Result<(), Feedback> {
         let (api, user) = self.account.clone().ok_or(Feedback::Denied)?;
-        if self.locked
+        let is_wear = matches!(work, Work::Wear | Work::WearFavorite);
+        if (self.locked && work != Work::WearFavorite)
             || (work == Work::Friend && !self.can_add())
             || (work == Work::Wear && !self.enabled())
         {
@@ -209,7 +227,7 @@ impl Roster {
         if self.busy() || (work == Work::Friend && self.next_friend > Instant::now()) {
             return Err(Feedback::Wait);
         }
-        if work != Work::Wear {
+        if !is_wear {
             if self.items.iter().any(|item| item.id == id) {
                 return Err(Feedback::AlreadyListed);
             }
@@ -224,7 +242,7 @@ impl Roster {
         self.task.start(async move {
             let lookup = async {
                 let avatar = api.public_avatar(&id).await.map_err(failure)?;
-                if work == Work::Wear {
+                if is_wear {
                     api.verify_wearing(&user, &current).await.map_err(|error| {
                         if error == Failure::Forbidden {
                             Feedback::Unavailable
@@ -262,6 +280,21 @@ impl Roster {
             .apply(|| Ok(()))
             .map_err(|_| Feedback::Denied)?;
         timeout(Duration::from_secs(6), api.select_public(user, &avatar.id))
+            .await
+            .map_err(|_| Feedback::Unavailable)?
+            .map_err(failure)
+    }
+
+    pub async fn select_favorite(
+        &self,
+        ui: &Interface,
+        id: &AvatarId,
+    ) -> std::result::Result<(), Feedback> {
+        let (api, user) = self.account.as_ref().ok_or(Feedback::Denied)?;
+        ui.permission
+            .apply(|| Ok(()))
+            .map_err(|_| Feedback::Denied)?;
+        timeout(Duration::from_secs(6), api.select_public(user, id))
             .await
             .map_err(|_| Feedback::Unavailable)?
             .map_err(failure)

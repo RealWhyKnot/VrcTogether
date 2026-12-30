@@ -23,7 +23,10 @@ use vrctogether::{
     api::MAX_AVATARS,
     config::is_unsafe_text_char,
     links::{AvatarId, Launch, UserId},
-    osc::{ParamValue, valid_toggle},
+    osc::{
+        CameraAction, CameraSlider, CameraState, CameraToggle, HeightState, InputAxis, InputButton,
+        ParamValue, valid_toggle,
+    },
 };
 
 pub(super) type Result<Value> = std::result::Result<Value, String>;
@@ -37,6 +40,35 @@ pub(super) type Grant = [u8; 16];
 pub(crate) struct PublicAccess {
     pub share: bool,
     pub add: bool,
+}
+
+#[derive(Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq, Debug)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct OscAccess {
+    #[serde(default)]
+    pub height: bool,
+    #[serde(default)]
+    pub chatbox: bool,
+    #[serde(default)]
+    pub movement: bool,
+    #[serde(default)]
+    pub voice: bool,
+    #[serde(default)]
+    pub camera: bool,
+}
+
+impl OscAccess {
+    pub const fn any(self) -> bool {
+        self.height || self.chatbox || self.movement || self.voice || self.camera
+    }
+
+    pub const fn is_empty(&self) -> bool {
+        !self.any()
+    }
+}
+
+const fn yes() -> bool {
+    true
 }
 
 #[derive(Clone, Serialize)]
@@ -79,6 +111,8 @@ pub(crate) enum Action {
         avatars: bool,
         #[serde(default)]
         public: PublicAccess,
+        #[serde(default)]
+        osc: OscAccess,
         revision: u32,
     },
     Share {
@@ -88,6 +122,8 @@ pub(crate) enum Action {
         avatars: bool,
         #[serde(default)]
         public: PublicAccess,
+        #[serde(default)]
+        osc: OscAccess,
         revision: u32,
     },
     AddPublic {
@@ -147,6 +183,58 @@ pub(crate) enum Action {
         link: Launch,
         name: String,
     },
+    SetHeight {
+        meters: f32,
+        revision: u32,
+    },
+    SendChatbox {
+        text: String,
+        #[serde(default = "yes")]
+        immediate: bool,
+        #[serde(default = "yes")]
+        sound: bool,
+        revision: u32,
+    },
+    SetChatboxTyping {
+        typing: bool,
+        revision: u32,
+    },
+    SetInputAxis {
+        axis: InputAxis,
+        value: f32,
+        revision: u32,
+    },
+    SetInputButton {
+        button: InputButton,
+        pressed: bool,
+        revision: u32,
+    },
+    SetCameraMode {
+        mode: i32,
+        revision: u32,
+    },
+    TriggerCamera {
+        action: CameraAction,
+        revision: u32,
+    },
+    SetCameraToggle {
+        toggle: CameraToggle,
+        enabled: bool,
+        revision: u32,
+    },
+    SetCameraSlider {
+        slider: CameraSlider,
+        value: f32,
+        revision: u32,
+    },
+    SetDollyPlay {
+        play: bool,
+        revision: u32,
+    },
+    PlayDollyDelayed {
+        seconds: f32,
+        revision: u32,
+    },
 }
 
 #[derive(Serialize, Deserialize, Clone)]
@@ -157,6 +245,8 @@ pub(super) struct Choice {
     pub preview: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub public: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub favorite: bool,
 }
 
 #[derive(Serialize, Deserialize, Clone)]
@@ -181,6 +271,12 @@ pub(super) struct Menu {
         skip_serializing_if = "Option::is_none"
     )]
     pub expression_menu: Option<ExpressionMenu>,
+    #[serde(default, skip_serializing_if = "OscAccess::is_empty")]
+    pub osc: OscAccess,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub height: Option<HeightState>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub camera: Option<CameraState>,
 }
 
 impl Menu {
@@ -198,10 +294,13 @@ impl Menu {
                 .expression_menu
                 .as_ref()
                 .is_none_or(ExpressionMenu::valid)
+            && self.height.as_ref().is_none_or(HeightState::valid)
+            && self.camera.as_ref().is_none_or(CameraState::valid)
     }
 
     pub fn has_controls(&self) -> bool {
         self.can_add
+            || self.osc.any()
             || !self.toggles.is_empty()
             || !self.avatars.is_empty()
             || self
@@ -216,6 +315,7 @@ impl Menu {
             && self.avatars.len() <= MAX_AVATARS
             && self.avatars.iter().all(|item| {
                 !(item.public && item.purchased)
+                    && !(item.favorite && (item.public || item.purchased))
                     && !item.name.trim().is_empty()
                     && item.name.len() <= 400
                     && !item.name.chars().any(is_unsafe_text_char)
@@ -266,6 +366,12 @@ pub(super) enum Packet {
     ParamValues {
         values: Vec<ParamValue>,
     },
+    Height {
+        height: HeightState,
+    },
+    Camera {
+        camera: CameraState,
+    },
     Feedback {
         result: Feedback,
     },
@@ -311,6 +417,7 @@ pub(super) enum Event {
         all_toggles: bool,
         avatars: bool,
         public: PublicAccess,
+        osc: OscAccess,
         items: Vec<PublicItem>,
         live: bool,
         revision: u32,
@@ -353,6 +460,12 @@ pub(super) enum Event {
     },
     ParamValues {
         values: Vec<ParamValue>,
+    },
+    Height {
+        height: HeightState,
+    },
+    Camera {
+        camera: CameraState,
     },
     Feedback {
         result: Feedback,

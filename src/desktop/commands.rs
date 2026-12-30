@@ -111,9 +111,22 @@ pub enum Command {
     CheckUpdate,
     InstallUpdate,
     QueueSteam,
+    SetLaunchWithGame {
+        enabled: bool,
+    },
     CancelSteam,
     OpenSupport,
     Quit,
+}
+
+pub enum Internal {
+    WindowClose,
+    AttachGameSession,
+}
+
+pub enum Inbox {
+    Request(Request),
+    Internal(Internal),
 }
 
 pub struct Request {
@@ -121,7 +134,7 @@ pub struct Request {
     pub reply: Option<oneshot::Sender<Result<View, String>>>,
 }
 
-pub type Sender = mpsc::Sender<Request>;
+pub type Sender = mpsc::Sender<Inbox>;
 
 #[tauri::command]
 pub async fn dispatch(
@@ -137,10 +150,10 @@ pub async fn dispatch(
         return Err("Open the desktop app to continue.".into());
     }
     let (reply, result) = oneshot::channel();
-    tx.try_send(Request {
+    tx.try_send(Inbox::Request(Request {
         action,
         reply: Some(reply),
-    })
+    }))
     .map_err(|_| "The app is busy. Try again.")?;
     tokio::time::timeout(Duration::from_secs(10), result)
         .await
@@ -150,6 +163,24 @@ pub async fn dispatch(
 
 impl Controller {
     pub fn act(&mut self, cmd: Command) -> Result<(), &'static str> {
+        let allowed_signed_out = matches!(
+            &cmd,
+            Command::Snapshot
+                | Command::Repair
+                | Command::SignIn { .. }
+                | Command::VerifyTwoFactor { .. }
+                | Command::SignInQr
+                | Command::OpenSignIn
+                | Command::CancelSignIn
+                | Command::SignOut
+                | Command::CheckUpdate
+                | Command::InstallUpdate
+                | Command::OpenSupport
+                | Command::Quit
+        );
+        if !allowed_signed_out && self.auth.account.is_none() {
+            return Err("Sign in to VRChat first.");
+        }
         match &cmd {
             Command::AddFriend { .. }
             | Command::EditFriend { .. }
@@ -311,8 +342,16 @@ impl Controller {
             Command::QueueSteam => {
                 self.home_link()?;
                 next.pending_steam_user = Some(steam::active_user()?);
+                next.pending_steam_home = true;
             }
-            Command::CancelSteam => next.pending_steam_user = None,
+            Command::SetLaunchWithGame { enabled } => {
+                if enabled {
+                    let _ = steam::current_exe()?;
+                }
+                let user = steam::active_user()?;
+                return self.queue_launch_with_game(next, user, enabled);
+            }
+            Command::CancelSteam => next.clear_pending_steam(),
             Command::OpenSupport => {
                 return platform::open_support().map_err(|_| "Couldn’t open your browser.");
             }
@@ -322,6 +361,24 @@ impl Controller {
             }
         }
         self.save(next)
+    }
+
+    pub(super) fn queue_launch_with_game(
+        &mut self,
+        mut next: Settings,
+        user: u32,
+        enabled: bool,
+    ) -> Result<(), &'static str> {
+        next.pending_steam_user = Some(user);
+        next.pending_steam_launch = Some(enabled);
+        self.save(next)?;
+        if enabled && self.startup {
+            if self.app.autolaunch().disable().is_ok() {
+                self.startup = false;
+            }
+            self.set_exit_with_game(!self.startup);
+        }
+        Ok(())
     }
 
     pub(super) fn load_directory(&mut self, refresh: bool) -> Result<(), &'static str> {
@@ -380,7 +437,7 @@ impl Controller {
             Flag::HomeEnabled => {
                 next.home_enabled = target(next.home_enabled);
                 if !next.home_enabled {
-                    next.pending_steam_user = None;
+                    next.clear_pending_steam_home();
                 }
             }
             Flag::AvatarsEnabled => next.avatars_enabled = target(next.avatars_enabled),
@@ -410,6 +467,11 @@ impl Controller {
                 if value { item.enable() } else { item.disable() }
                     .map_err(|_| "Couldn’t change Windows startup.")?;
                 self.startup = value;
+                if value {
+                    self.set_exit_with_game(false);
+                } else if !self.watch_mode {
+                    self.set_exit_with_game(true);
+                }
                 return Ok(());
             }
         }
@@ -471,6 +533,14 @@ impl Controller {
                 }
                 self.app.exit(0);
             }
+        }
+    }
+
+    pub fn on_inbox(&mut self, msg: Inbox) {
+        match msg {
+            Inbox::Request(req) => self.on_request(req),
+            Inbox::Internal(Internal::WindowClose) => self.on_window_close(),
+            Inbox::Internal(Internal::AttachGameSession) => self.on_attach_game_session(),
         }
     }
 

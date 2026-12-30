@@ -7,7 +7,10 @@ use uuid::Uuid;
 use vrctogether::{
     config::sanitize_text,
     links::{AvatarId, Launch},
-    osc::ParamValue,
+    osc::{
+        CameraAction, CameraSlider, CameraToggle, ChatboxMessage, InputAxis, InputButton,
+        MAX_EYE_HEIGHT, MIN_EYE_HEIGHT, ParamValue, sanitize_chatbox,
+    },
 };
 
 pub(super) enum Change {
@@ -23,9 +26,20 @@ pub(super) enum Change {
     DeleteLook,
     PushHome(Launch, String),
     PushRoom(Launch, String),
+    SetHeight(f32),
+    SendChatbox(ChatboxMessage),
+    SetChatboxTyping(bool),
+    SetInputAxis(InputAxis, f32),
+    SetInputButton(InputButton, bool),
+    SetCameraMode(i32),
+    TriggerCameraAction(CameraAction),
+    SetCameraToggle(CameraToggle, bool),
+    SetCameraSlider(CameraSlider, f32),
+    SetDollyPlay(bool),
+    PlayDollyDelayed(f32),
 }
 
-const MAX_CHUNKED_BYTES: usize = 320;
+const MAX_CHUNKED_BYTES: usize = 640;
 
 fn encode_chunked(kind: u8, payload: &[u8]) -> Result<Vec<[u8; 19]>> {
     if payload.is_empty() || payload.len() > MAX_CHUNKED_BYTES {
@@ -86,6 +100,58 @@ fn decode_link_payload(bytes: &[u8]) -> Result<(Launch, String)> {
     Ok((link, sanitize_text(name, 80)))
 }
 
+fn encode_chatbox_payload(msg: &ChatboxMessage) -> Result<Vec<u8>> {
+    let clean = sanitize_chatbox(&msg.text);
+    let flags = u8::from(msg.immediate) | (u8::from(msg.sound) << 1);
+    let mut bytes = Vec::with_capacity(1 + clean.len());
+    bytes.push(flags);
+    bytes.extend_from_slice(clean.as_bytes());
+    (bytes.len() <= MAX_CHUNKED_BYTES)
+        .then_some(bytes)
+        .ok_or_else(|| INVALID.into())
+}
+
+fn decode_chatbox_payload(bytes: &[u8]) -> Result<ChatboxMessage> {
+    let (&flags, rest) = bytes.split_first().ok_or(INVALID)?;
+    let text = std::str::from_utf8(rest).map_err(|_| INVALID)?;
+    Ok(ChatboxMessage {
+        text: sanitize_chatbox(text),
+        immediate: (flags & 1) != 0,
+        sound: (flags & 2) != 0,
+    })
+}
+
+async fn read_float_tail(channel: &mut Channel, expected_slot: u16) -> Result<f32> {
+    let mut tail = tokio::time::timeout(Duration::from_secs(2), channel.receive())
+        .await
+        .map_err(|_| INVALID)??;
+    while tail == [0] {
+        tail = tokio::time::timeout(Duration::from_secs(2), channel.receive())
+            .await
+            .map_err(|_| INVALID)??;
+    }
+    let [a, b, c, d, pad @ .., 21, hi2, lo2] = tail.as_slice() else {
+        return Err(INVALID.into());
+    };
+    if pad != [0; 12] || u16::from_be_bytes([*hi2, *lo2]) != expected_slot {
+        return Err(INVALID.into());
+    }
+    let value = f32::from_be_bytes([*a, *b, *c, *d]);
+    value
+        .is_finite()
+        .then_some(value)
+        .ok_or_else(|| INVALID.into())
+}
+
+async fn send_float_tail(channel: &mut Channel, slot: u16, value: f32) -> Result<()> {
+    let mut tail = [0u8; 19];
+    tail[..4].copy_from_slice(&value.to_be_bytes());
+    tail[16] = 21;
+    tail[17..19].copy_from_slice(&slot.to_be_bytes());
+    channel.send(&tail).await?;
+    Ok(())
+}
+
 pub(super) struct Request {
     pub grant: Grant,
     pub slot: u16,
@@ -111,6 +177,17 @@ impl Request {
             Change::DeleteLook => 16,
             Change::PushHome(_, _) => 17,
             Change::PushRoom(_, _) => 18,
+            Change::SetHeight(_) => 20,
+            Change::SendChatbox(_) => 22,
+            Change::SetChatboxTyping(_) => 24,
+            Change::SetInputAxis(_, _) => 25,
+            Change::SetInputButton(_, _) => 26,
+            Change::SetCameraMode(_) => 27,
+            Change::TriggerCameraAction(_) => 28,
+            Change::SetCameraToggle(_, _) => 29,
+            Change::SetCameraSlider(_, _) => 30,
+            Change::SetDollyPlay(_) => 31,
+            Change::PlayDollyDelayed(_) => 32,
         };
         bytes[17..19].copy_from_slice(&self.slot.to_be_bytes());
         bytes
@@ -180,6 +257,37 @@ impl Request {
                 let (link, name) = decode_link_payload(&raw)?;
                 Change::PushRoom(link, name)
             }
+            20 => Change::SetHeight(read_float_tail(channel, slot).await?),
+            22 => {
+                let bytes = read_chunked(channel, 23, usize::from(slot)).await?;
+                Change::SendChatbox(decode_chatbox_payload(&bytes)?)
+            }
+            24 => Change::SetChatboxTyping(slot != 0),
+            25 => {
+                let axis = InputAxis::from_code(slot).ok_or(INVALID)?;
+                Change::SetInputAxis(axis, read_float_tail(channel, slot).await?)
+            }
+            26 => {
+                let button = InputButton::from_code(slot >> 1).ok_or(INVALID)?;
+                Change::SetInputButton(button, (slot & 1) != 0)
+            }
+            27 => {
+                if slot > 6 {
+                    return Err(INVALID.into());
+                }
+                Change::SetCameraMode(i32::from(slot))
+            }
+            28 => Change::TriggerCameraAction(CameraAction::from_code(slot).ok_or(INVALID)?),
+            29 => {
+                let toggle = CameraToggle::from_code(slot >> 1).ok_or(INVALID)?;
+                Change::SetCameraToggle(toggle, (slot & 1) != 0)
+            }
+            30 => {
+                let slider = CameraSlider::from_code(slot).ok_or(INVALID)?;
+                Change::SetCameraSlider(slider, read_float_tail(channel, slot).await?)
+            }
+            31 => Change::SetDollyPlay(slot != 0),
+            32 => Change::PlayDollyDelayed(read_float_tail(channel, slot).await?),
             _ => return Err(INVALID.into()),
         };
         Ok(Self {
@@ -225,6 +333,18 @@ impl Request {
                     channel.send(&frame).await?;
                 }
             }
+            Change::SetHeight(meters) => send_float_tail(channel, self.slot, *meters).await?,
+            Change::SendChatbox(msg) => {
+                let bytes = encode_chatbox_payload(msg)?;
+                for frame in encode_chunked(23, &bytes)? {
+                    channel.send(&frame).await?;
+                }
+            }
+            Change::SetInputAxis(_, value)
+            | Change::SetCameraSlider(_, value)
+            | Change::PlayDollyDelayed(value) => {
+                send_float_tail(channel, self.slot, *value).await?;
+            }
             _ => {}
         }
         Ok(())
@@ -239,6 +359,16 @@ pub(super) fn command(
 ) -> Result<Option<Request>> {
     const CHANGED: &str = "The list changed. Choose again.";
     let stale = |rev: u32| rev != revision;
+    let check_osc = |rev: u32, allowed: bool, what: &str| -> Result<()> {
+        if stale(rev) {
+            Err(CHANGED.into())
+        } else if !allowed {
+            Err(format!("Your friend turned off {what} controls."))
+        } else {
+            Ok(())
+        }
+    };
+    let check_cam = |rev: u32| check_osc(rev, menu.osc.camera, "camera");
     let (slot, change) = match action {
         Action::AddPublic { value, revision } => {
             if stale(revision) {
@@ -303,24 +433,9 @@ pub(super) fn command(
             }
             (slot, Change::MenuIcon)
         }
-        Action::RestoreLook { revision } => {
-            if stale(revision) {
-                return Err(CHANGED.into());
-            }
-            (0, Change::RestoreLook)
-        }
-        Action::ApplyLook { slot, revision } => {
-            if stale(revision) {
-                return Err(CHANGED.into());
-            }
-            (slot, Change::ApplyLook)
-        }
-        Action::DeleteLook { slot, revision } => {
-            if stale(revision) {
-                return Err(CHANGED.into());
-            }
-            (slot, Change::DeleteLook)
-        }
+        Action::RestoreLook { revision } if !stale(revision) => (0, Change::RestoreLook),
+        Action::ApplyLook { slot, revision } if !stale(revision) => (slot, Change::ApplyLook),
+        Action::DeleteLook { slot, revision } if !stale(revision) => (slot, Change::DeleteLook),
         Action::SaveLook { name, revision } => {
             if stale(revision) {
                 return Err(CHANGED.into());
@@ -333,14 +448,123 @@ pub(super) fn command(
             (len, Change::SaveLook(clean))
         }
         Action::PushHome { link, name } => {
-            let payload = encode_link_payload(&link, &name)?;
-            let len = u16::try_from(payload.len()).map_err(|_| INVALID)?;
+            let len =
+                u16::try_from(encode_link_payload(&link, &name)?.len()).map_err(|_| INVALID)?;
             (len, Change::PushHome(link, name))
         }
         Action::PushRoom { link, name } => {
-            let payload = encode_link_payload(&link, &name)?;
-            let len = u16::try_from(payload.len()).map_err(|_| INVALID)?;
+            let len =
+                u16::try_from(encode_link_payload(&link, &name)?.len()).map_err(|_| INVALID)?;
             (len, Change::PushRoom(link, name))
+        }
+        Action::SetHeight { meters, revision } => {
+            check_osc(revision, menu.osc.height, "height")?;
+            if !meters.is_finite() || !(MIN_EYE_HEIGHT..=MAX_EYE_HEIGHT).contains(&meters) {
+                return Err("Enter a height between 0.1 and 100 meters.".into());
+            }
+            (0, Change::SetHeight(meters))
+        }
+        Action::SendChatbox {
+            text,
+            immediate,
+            sound,
+            revision,
+        } => {
+            check_osc(revision, menu.osc.chatbox, "chatbox")?;
+            let msg = ChatboxMessage {
+                text: sanitize_chatbox(&text),
+                immediate,
+                sound,
+            };
+            let slot = u16::try_from(encode_chatbox_payload(&msg)?.len()).map_err(|_| INVALID)?;
+            (slot, Change::SendChatbox(msg))
+        }
+        Action::SetChatboxTyping { typing, revision } => {
+            if stale(revision) {
+                return Ok(None);
+            }
+            check_osc(revision, menu.osc.chatbox, "chatbox")?;
+            (u16::from(typing), Change::SetChatboxTyping(typing))
+        }
+        Action::SetInputAxis {
+            axis,
+            value,
+            revision,
+        } => {
+            if stale(revision) {
+                return Ok(None);
+            }
+            check_osc(revision, menu.osc.movement, "movement")?;
+            if !value.is_finite() {
+                return Err(CHANGED.into());
+            }
+            let val = value.clamp(-1.0, 1.0);
+            (axis.code(), Change::SetInputAxis(axis, val))
+        }
+        Action::SetInputButton {
+            button,
+            pressed,
+            revision,
+        } => {
+            if stale(revision) {
+                return Ok(None);
+            }
+            let (ok, what) = if button.is_voice() {
+                (menu.osc.voice, "microphone")
+            } else {
+                (menu.osc.movement, "movement")
+            };
+            check_osc(revision, ok, what)?;
+            let slot = (button.code() << 1) | u16::from(pressed);
+            (slot, Change::SetInputButton(button, pressed))
+        }
+        Action::SetCameraMode { mode, revision } => {
+            check_cam(revision)?;
+            let slot = u16::try_from(mode)
+                .ok()
+                .filter(|&m| m <= 6)
+                .ok_or(CHANGED)?;
+            (slot, Change::SetCameraMode(mode))
+        }
+        Action::TriggerCamera { action, revision } => {
+            check_cam(revision)?;
+            (action.code(), Change::TriggerCameraAction(action))
+        }
+        Action::SetCameraToggle {
+            toggle,
+            enabled,
+            revision,
+        } => {
+            check_cam(revision)?;
+            let slot = (toggle.code() << 1) | u16::from(enabled);
+            (slot, Change::SetCameraToggle(toggle, enabled))
+        }
+        Action::SetCameraSlider {
+            slider,
+            value,
+            revision,
+        } => {
+            if stale(revision) {
+                return Ok(None);
+            }
+            check_cam(revision)?;
+            if !value.is_finite() {
+                return Err(CHANGED.into());
+            }
+            let (min, max) = slider.bounds();
+            let val = value.clamp(min, max);
+            (slider.code(), Change::SetCameraSlider(slider, val))
+        }
+        Action::SetDollyPlay { play, revision } => {
+            check_cam(revision)?;
+            (u16::from(play), Change::SetDollyPlay(play))
+        }
+        Action::PlayDollyDelayed { seconds, revision } => {
+            check_cam(revision)?;
+            if !seconds.is_finite() {
+                return Err(CHANGED.into());
+            }
+            (0, Change::PlayDollyDelayed(seconds.clamp(0.0, 60.0)))
         }
         _ => return Err(CHANGED.into()),
     };

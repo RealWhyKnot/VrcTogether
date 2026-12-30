@@ -1,7 +1,10 @@
 use super::super::super::job::Job;
-use super::{Account, Channel, Interface, Publish, Result, Sharing};
+use super::{
+    Account, Change, Channel, Feedback, Interface, Packet, Publish, Request, Result, Sharing,
+    catalog, protocol,
+};
 use std::{sync::Arc, time::Duration};
-use tokio::time::Instant;
+use tokio::time::{Instant, sleep_until};
 use vrctogether::{
     api::{Failure, Library},
     links::AvatarId,
@@ -243,6 +246,57 @@ impl Sharing {
             | Err(_) => {
                 self.auto_refresh.switch_retry = false;
                 Ok(())
+            }
+        }
+    }
+
+    pub(super) async fn load_connected_library(
+        &mut self,
+        ui: &Interface,
+        channel: &mut Channel,
+        account: Option<&Account>,
+    ) -> Result<std::result::Result<Library, String>> {
+        let current = self.snapshot.id.clone();
+        let request = catalog::load(account, &current);
+        tokio::pin!(request);
+        let mut heartbeat = protocol::heartbeat();
+        loop {
+            tokio::select! {
+                biased;
+                result = &mut request => return Ok(result),
+                () = async {
+                    match self.extras.next_deadline() {
+                        Some(due) => sleep_until(due).await,
+                        None => std::future::pending::<()>().await,
+                    }
+                } => self.extras.release_expired(&self.device, Instant::now()),
+                _ = heartbeat.tick() => channel.send(&[0]).await?,
+                frame = channel.receive() => {
+                    let bytes = frame?;
+                    if bytes != [0] {
+                        let incoming = Request::read(&bytes, channel).await?;
+                        if incoming.grant == self.grant {
+                            match incoming.change {
+                                Change::SetInputAxis(axis, value)
+                                    if !value.is_finite() || value.abs() < 0.001 =>
+                                {
+                                    self.handle_input_axis(ui, channel, axis, 0.0).await?;
+                                    continue;
+                                }
+                                Change::SetInputButton(button, false) => {
+                                    self.handle_input_button(ui, channel, button, false).await?;
+                                    continue;
+                                }
+                                Change::SetChatboxTyping(false) => {
+                                    self.handle_chatbox_typing(ui, channel, false).await?;
+                                    continue;
+                                }
+                                _ => {}
+                            }
+                        }
+                        Packet::Feedback { result: Feedback::Wait }.send(channel).await?;
+                    }
+                }
             }
         }
     }

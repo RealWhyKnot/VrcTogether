@@ -2,6 +2,7 @@ mod account;
 mod commands;
 mod controls;
 mod job;
+mod lifecycle;
 mod platform;
 mod pulse;
 mod steam;
@@ -12,11 +13,11 @@ mod update;
 mod view;
 
 use account::Auth;
-use commands::Request;
+use commands::{Inbox, Internal};
 use job::Job;
 use platform::{Game, ProcessMonitor};
 use pulse::Pulse;
-use std::{collections::BTreeMap, path::PathBuf, time::Duration};
+use std::{collections::BTreeMap, ffi::OsString, path::PathBuf, time::Duration};
 use tauri::{AppHandle, Emitter, EventTarget, Manager, WindowEvent};
 use tauri_plugin_autostart::ManagerExt;
 use tokio::{
@@ -33,6 +34,7 @@ use vrctogether::{
     links::UserId,
     session::{Action, Session},
     tail::Tail,
+    vdf::LAUNCH_FLAG,
 };
 
 enum Exit {
@@ -47,6 +49,12 @@ struct Controller {
     cfg: Settings,
     config_error: Option<&'static str>,
     startup: bool,
+    launch_with_game: bool,
+    watch_mode: bool,
+    exit_with_game: bool,
+    seen_game: bool,
+    launch_started: Option<Instant>,
+    launcher_child: Option<std::process::Child>,
     processes: ProcessMonitor,
     process_error: Option<&'static str>,
     game: Option<Game>,
@@ -89,6 +97,7 @@ impl Controller {
         session.local_user = auth.account.as_ref().map(|(_, a)| a.id.clone());
         let config_path = dir.join("settings.json");
         let startup = app.autolaunch().is_enabled().unwrap_or(false);
+        let launch_with_game = steam::launch_with_game_installed();
         let (companion_tx, companion_rx) = mpsc::channel(32);
         Self {
             app,
@@ -97,6 +106,12 @@ impl Controller {
             cfg: Settings::default(),
             config_error: None,
             startup,
+            launch_with_game,
+            watch_mode: false,
+            exit_with_game: !startup,
+            seen_game: false,
+            launch_started: None,
+            launcher_child: None,
             processes: ProcessMonitor::default(),
             process_error: None,
             game: None,
@@ -287,6 +302,7 @@ impl Controller {
         }
         let snapshot = self.processes.refresh();
         self.tick_session(snapshot, initial_quiet);
+        self.check_auto_exit();
     }
 
     fn tick_session(
@@ -319,14 +335,19 @@ impl Controller {
             self.pulse.on_room_change(None);
             self.tail = game.map(|g| Tail::new(&self.log_dir, g.since, initial.is_some()));
             if game.is_some() {
-                if self.cfg.show_on_launch && !initial.unwrap_or(false) {
-                    platform::show(&self.app, false);
+                self.seen_game = true;
+                self.launch_started = None;
+                if (self.cfg.show_on_launch || self.auth.account.is_none())
+                    && !initial.unwrap_or(false)
+                {
+                    platform::show(&self.app, self.auth.account.is_none());
                 }
                 self.log("INFO", "VRChat started. Automatic invites are off.");
             } else {
                 if !self.auth.job.busy()
                     && self.auth.two_factor().is_none()
                     && self.auth.approval.is_none()
+                    && self.auth.account.is_some()
                     && let Some(window) = self.app.get_webview_window("main")
                 {
                     let _ = window.hide();
@@ -341,16 +362,24 @@ impl Controller {
 
     async fn run(
         mut self,
-        mut rx: mpsc::Receiver<Request>,
+        mut rx: mpsc::Receiver<Inbox>,
         mut tray: Tray,
         watch: bool,
         quiet: bool,
+        launch_with_game: bool,
+        launcher_child: Option<std::process::Child>,
     ) {
+        self.watch_mode = watch;
+        self.exit_with_game = !self.startup && (launch_with_game || !watch);
+        self.launch_started = (!self.startup && launch_with_game).then(Instant::now);
+        self.launcher_child = launcher_child;
         self.refresh();
         self.auth.tick_verify();
-        let mut initial_quiet = Some(quiet || !watch);
+        let mut initial_quiet = Some(quiet || (!watch && !launch_with_game));
         self.tick(&mut initial_quiet);
-        if !watch && !quiet {
+        if (!watch && !quiet && !launch_with_game)
+            || (launch_with_game && !quiet && self.auth.account.is_none())
+        {
             platform::show(&self.app, true);
         }
         let mut last = None;
@@ -384,12 +413,16 @@ impl Controller {
                     if checked.elapsed() >= Duration::from_secs(5) {
                         self.refresh();
                         self.startup = self.app.autolaunch().is_enabled().unwrap_or(self.startup);
+                        if self.startup {
+                            self.set_exit_with_game(false);
+                        }
+                        self.launch_with_game = steam::launch_with_game_installed();
                         checked = Instant::now();
                     }
                     self.tick(&mut initial_quiet);
                     self.auth.tick_verify();
                 },
-                req = rx.recv() => match req { Some(req) => self.on_request(req), None => return },
+                msg = rx.recv() => match msg { Some(msg) => self.on_inbox(msg), None => return },
                 r = self.auth.job.finish() => {
                     let prev_id = self.local_account_id().cloned();
                     if let Some(warning) = self.auth.complete(r) {
@@ -494,13 +527,23 @@ fn navigation_guard() -> tauri::plugin::TauriPlugin<tauri::Wry> {
 }
 
 pub fn run() {
-    let args: Vec<_> = std::env::args().collect();
+    let raw_args: Vec<OsString> = std::env::args_os().collect();
+    let (launch_with_game, launcher_child) = lifecycle::maybe_spawn_wrapped_game(&raw_args);
+    let args: Vec<_> = raw_args
+        .iter()
+        .map(|a| a.to_string_lossy().into_owned())
+        .collect();
     let watch = has(&args, "--watch");
     let quiet = has(&args, "--quiet-initial");
+    let launcher_cell = std::sync::Mutex::new(launcher_child);
     tauri::Builder::default()
         .plugin(navigation_guard())
         .plugin(tauri_plugin_single_instance::init(|app, args, _| {
-            if !has(&args, "--watch") && !has(&args, "--quiet-initial") {
+            if has(&args, LAUNCH_FLAG) {
+                if let Some(tx) = app.try_state::<commands::Sender>() {
+                    let _ = tx.try_send(Inbox::Internal(Internal::AttachGameSession));
+                }
+            } else if !has(&args, "--watch") && !has(&args, "--quiet-initial") {
                 platform::show(app, true);
             }
         }))
@@ -519,7 +562,11 @@ pub fn run() {
                 && let WindowEvent::CloseRequested { api, .. } = event
             {
                 api.prevent_close();
-                let _ = window.hide();
+                if let Some(tx) = window.app_handle().try_state::<commands::Sender>() {
+                    let _ = tx.try_send(Inbox::Internal(Internal::WindowClose));
+                } else {
+                    let _ = window.hide();
+                }
             }
         })
         .setup(move |app| {
@@ -534,7 +581,15 @@ pub fn run() {
             let tray = Tray::new(app.handle(), tx)?;
             let controller = Controller::new(app.handle().clone(), dir, logs);
             app.manage(controller.controls.clone());
-            tauri::async_runtime::spawn(controller.run(rx, tray, watch, quiet));
+            let child = launcher_cell.lock().ok().and_then(|mut g| g.take());
+            tauri::async_runtime::spawn(controller.run(
+                rx,
+                tray,
+                watch,
+                quiet,
+                launch_with_game,
+                child,
+            ));
             Ok(())
         })
         .run(tauri::generate_context!())

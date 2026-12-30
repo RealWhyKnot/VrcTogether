@@ -1,6 +1,6 @@
 use super::{
-    Account, Action, CONFIRM_LIMIT, Channel, Endpoint, Event, INVALID, Interface, Invite, Link,
-    Packet, Restored, Result, Sharing, Timing, catalog, protocol,
+    Account, Action, CONFIRM_LIMIT, Channel, Endpoint, Event, INVALID, Interface, Invite, Library,
+    Link, Packet, Restored, Result, Sharing, Timing, catalog, protocol,
 };
 use std::sync::Arc;
 use tokio::time::{Instant, sleep_until};
@@ -82,6 +82,7 @@ pub(in super::super) async fn resume_with_timing(
     let mut sharing = Sharing::open(endpoint, ui, account.as_ref(), timing).await?;
     sharing.all_toggles = access.all_toggles;
     sharing.owned_enabled = access.allows_owned();
+    sharing.osc = access.osc;
     sharing.selected = access.selection(&sharing.snapshot);
     sharing.remembered = true;
     let restored = catalog::restore(
@@ -106,4 +107,33 @@ pub(in super::super) async fn resume_with_timing(
     sharing.public.access = access.public;
     sharing.public.merge(&mut sharing.library)?;
     sharing.live(ui, channel, account.as_ref()).await
+}
+
+pub(in super::super) async fn edit(
+    endpoint: Endpoint,
+    account: Option<Account>,
+    link: Arc<Link>,
+    ui: &mut Interface,
+) -> Result<()> {
+    let access = link.access.as_ref().ok_or(INVALID)?;
+    link.check(ui.user.as_ref())?;
+    let mut sharing = Sharing::open(endpoint, ui, account.as_ref(), Timing::DEFAULT).await?;
+    sharing.remembered = true;
+    sharing.all_toggles = access.all_toggles;
+    sharing.owned_enabled = access.allows_owned();
+    sharing.osc = access.osc;
+    sharing.selected = access.selection(&sharing.snapshot);
+    sharing.public.access = access.public;
+    if !access.avatars.is_empty() {
+        let library = Library::from_avatars(access.avatars.clone(), None)
+            .map_err(vrctogether::api::Failure::message)?;
+        sharing.library = Some(Arc::new(library));
+    }
+    let had_owned = sharing.has_owned_library();
+    sharing.prepare(ui, account.as_ref()).await?;
+    if had_owned {
+        sharing.refresh_owned_for_edit(account.as_ref()).await?;
+    }
+    sharing.save(ui, false).await?;
+    Ok(())
 }

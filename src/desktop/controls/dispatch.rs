@@ -1,9 +1,13 @@
 use super::{
-    CLOSED, Context, Controls, DISABLED, DRAFT_ID, Start, WINDOW, account, protocol::Action,
+    CLOSED, Context, Controls, DISABLED, DRAFT_ID, Start, WINDOW, account,
+    protocol::{Action, OscAccess, PublicAccess},
+    remember::AccessPatch,
 };
 use serde::Deserialize;
 use tauri::{Manager, State, WebviewWindow};
 use zeroize::Zeroizing;
+
+const SIGN_IN_REQUIRED: &str = "Sign in to VRChat first.";
 
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
@@ -47,6 +51,17 @@ pub(crate) enum Command {
         #[serde(default, rename = "followFriend")]
         follow_friend: Option<bool>,
     },
+    UpdateAccess {
+        id: String,
+        #[serde(default, rename = "allToggles")]
+        all_toggles: Option<bool>,
+        #[serde(default)]
+        owned: Option<bool>,
+        #[serde(default)]
+        public: Option<PublicAccess>,
+        #[serde(default)]
+        osc: Option<OscAccess>,
+    },
     Forget {
         #[serde(default)]
         id: Option<String>,
@@ -86,6 +101,9 @@ pub(crate) async fn avatar_controls(
     if !inner.enabled {
         return Err(DISABLED.into());
     }
+    if !inner.authenticated && !matches!(command, Command::Snapshot { .. } | Command::Status) {
+        return Err(SIGN_IN_REQUIRED.into());
+    }
     inner.prune_finished();
     let ignore_epoch = matches!(
         command,
@@ -96,6 +114,7 @@ pub(crate) async fn avatar_controls(
             | Command::Pause { .. }
             | Command::Resume { .. }
             | Command::UpdateLink { .. }
+            | Command::UpdateAccess { .. }
             | Command::Forget { .. }
     );
     if epoch != inner.epoch && !ignore_epoch {
@@ -192,6 +211,38 @@ pub(crate) async fn avatar_controls(
             inner
                 .store
                 .update_meta(&id, label.as_deref(), sync_home, follow_friend, None)?;
+        }
+        Command::UpdateAccess {
+            id,
+            all_toggles,
+            owned,
+            public,
+            osc,
+        } => {
+            let user = inner.user.clone().or_else(|| inner.auth_user.clone());
+            let updated = inner.store.update_access(
+                &id,
+                user.as_ref(),
+                AccessPatch {
+                    all_toggles,
+                    owned,
+                    public,
+                    osc,
+                },
+            )?;
+            let restart = inner
+                .workers
+                .get(&id)
+                .is_some_and(|w| w.owner && !w.editing && !w.task.is_finished());
+            if restart {
+                inner.stop_id(&id);
+                let _ = inner.start(
+                    controls_ref,
+                    app.clone(),
+                    updated.id.clone(),
+                    Start::Resume(updated),
+                );
+            }
         }
         Command::Forget { id } => match id {
             Some(target) => {

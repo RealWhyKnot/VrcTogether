@@ -23,6 +23,8 @@ pub struct Avatar {
     pub purchased: bool,
     #[serde(default)]
     pub public: bool,
+    #[serde(default)]
+    pub favorite: bool,
     image: Option<String>,
 }
 
@@ -70,8 +72,16 @@ impl Wearing {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum AvatarKind {
+    Uploaded,
+    Purchased,
+    Favorite,
+    Public,
+}
+
 impl Record {
-    fn avatar(self, purchased: bool, public: bool) -> Option<Avatar> {
+    fn avatar(self, kind: AvatarKind) -> Option<Avatar> {
         let name = sanitize_text(&self.name, 100).trim().to_owned();
         if name.is_empty()
             || matches!(
@@ -84,8 +94,9 @@ impl Record {
         Some(Avatar {
             id: self.id,
             name,
-            purchased,
-            public,
+            purchased: kind == AvatarKind::Purchased,
+            public: kind == AvatarKind::Public,
+            favorite: kind == AvatarKind::Favorite,
             image: self
                 .thumbnail_image_url
                 .filter(|url| thumbnail(url).is_some()),
@@ -128,7 +139,7 @@ impl Api {
         if item.id != *id || item.release_status.as_deref() != Some("public") {
             return Err(Failure::Forbidden);
         }
-        item.avatar(false, true).ok_or(Failure::Invalid)
+        item.avatar(AvatarKind::Public).ok_or(Failure::Invalid)
     }
 
     pub async fn select_public(&self, owner: &UserId, id: &AvatarId) -> Result<(), Failure> {
@@ -141,7 +152,11 @@ impl Api {
         self.verify_wearing(owner, current).await?;
         let mut included = HashSet::new();
         let mut avatars = Vec::new();
-        for (purchased, path, size) in [(false, "avatars", 50), (true, "avatars/licensed", 100)] {
+        for (kind, path, size) in [
+            (AvatarKind::Uploaded, "avatars", 50),
+            (AvatarKind::Purchased, "avatars/licensed", 100),
+            (AvatarKind::Favorite, "avatars/favorites", 100),
+        ] {
             let mut seen = HashSet::new();
             for offset in (0..=MAX_AVATARS).step_by(size) {
                 sleep(Duration::from_millis(150)).await;
@@ -149,13 +164,15 @@ impl Api {
                     .client
                     .get(self.endpoint(path))
                     .query(&[("n", size), ("offset", offset)]);
-                if !purchased {
+                if kind == AvatarKind::Uploaded {
                     request = request.query(&[
                         ("user", "me"),
                         ("releaseStatus", "all"),
                         ("sort", "updated"),
                         ("order", "descending"),
                     ]);
+                } else if kind == AvatarKind::Favorite {
+                    request = request.query(&[("releaseStatus", "public")]);
                 }
                 let reply = self.avatar_request(request).await?;
                 Self::success(&reply)?;
@@ -166,13 +183,18 @@ impl Api {
                 }
                 let before = seen.len();
                 for item in items {
-                    if !purchased && item.author_id != owner.as_str() {
+                    if kind == AvatarKind::Uploaded && item.author_id != owner.as_str() {
                         return Err(Failure::Forbidden);
                     }
                     if !seen.insert(item.id.clone()) {
                         continue;
                     }
-                    if let Some(avatar) = item.avatar(purchased, false)
+                    if kind == AvatarKind::Favorite
+                        && item.release_status.as_deref() != Some("public")
+                    {
+                        continue;
+                    }
+                    if let Some(avatar) = item.avatar(kind)
                         && included.insert(avatar.id.clone())
                     {
                         avatars.push(avatar);
@@ -200,6 +222,7 @@ impl Library {
             && avatars.iter().all(|a| {
                 seen.insert(&a.id)
                     && !(a.public && a.purchased)
+                    && !(a.favorite && (a.public || a.purchased))
                     && !a.name.is_empty()
                     && sanitize_text(&a.name, 100) == a.name
                     && a.image
