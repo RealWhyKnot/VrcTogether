@@ -143,17 +143,23 @@ function renderSettings(s) {
   byId("swShowLaunch").checked = Boolean(cfg.showOnLaunch);
 
   const home = Boolean(cfg.homeEnabled && cfg.home);
+  const hasSteamHome = Boolean(s.steamHome);
+  const pendingClearHome = Boolean(s.pendingSteamClearHome);
   visible("playSettings", Boolean(cfg.partyEnabled || home));
   visible("openInvitesRow", Boolean(cfg.partyEnabled));
   visible("autoAcceptRow", Boolean(cfg.partyEnabled && s.account));
   visible("homeSwitches", home);
-  visible("steamRow", home);
+  visible("steamRow", home || hasSteamHome || pendingClearHome);
+  visible("steamClearBtn", hasSteamHome || pendingClearHome);
+  visible("steamQueueBtn", home);
   const pendingSteam = Boolean(cfg.pendingSteamUser);
   const statusText = s.steamMessage?.text || (pendingSteam ? "Waiting for Steam to close…" : "");
   visible("steamStatusRow", Boolean(statusText || pendingSteam));
   text("steamStatus", statusText);
   byId("steamStatusRow").classList.toggle("error", Boolean(s.steamMessage?.error));
   visible("steamCancelBtn", pendingSteam);
+  byId("steamClearBtn").disabled = Boolean(s.steamBusy || pendingClearHome);
+  byId("steamClearBtn").title = "Remove the VRChat launch link from Steam";
   byId("steamQueueBtn").disabled = Boolean(!cfg.home || s.steamBusy || s.pendingSteamHome);
   byId("steamQueueBtn").title = cfg.home
     ? "Start VRChat in your active home when launching from Steam"
@@ -258,6 +264,17 @@ function bindStatic() {
   byId("swStartup").addEventListener("change", e => send({ kind: "switch", flag: "startWithWindows", enabled: e.target.checked }));
   byId("swShowLaunch").addEventListener("change", e => send({ kind: "switch", flag: "showOnLaunch", enabled: e.target.checked }));
   byId("swAutoUpdate").addEventListener("change", e => send({ kind: "switch", flag: "autoUpdates", enabled: e.target.checked }));
+  click("steamClearBtn", async () => {
+    if (state.steamBusy || state.pendingSteamClearHome) return;
+    if (!await confirmAction(
+      "Clear Steam home?",
+      "Steam will restart once games close to remove the home link from VRChat’s launch options.",
+      "Clear",
+      false
+    )) return;
+    if (state.steamBusy || state.pendingSteamClearHome) return;
+    send({ kind: "clearSteamHome" });
+  });
   click("steamQueueBtn", async () => {
     const home = state.settings?.home;
     if (!home || state.steamBusy || state.pendingSteamHome) return;

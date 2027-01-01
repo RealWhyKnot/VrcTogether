@@ -111,6 +111,7 @@ pub enum Command {
     CheckUpdate,
     InstallUpdate,
     QueueSteam,
+    ClearSteamHome,
     SetLaunchWithGame {
         enabled: bool,
     },
@@ -340,18 +341,37 @@ impl Controller {
                 return Ok(());
             }
             Command::QueueSteam => {
+                if self.steam.busy() {
+                    return Err("Wait for Steam to finish updating.");
+                }
                 self.home_link()?;
                 next.pending_steam_user = Some(steam::active_user()?);
                 next.pending_steam_home = true;
+                next.pending_steam_clear_home = false;
+            }
+            Command::ClearSteamHome => {
+                if self.steam.busy() {
+                    return Err("Wait for Steam to finish updating.");
+                }
+                let user = steam::active_user()?;
+                return self.queue_clear_steam_home(next, user);
             }
             Command::SetLaunchWithGame { enabled } => {
+                if self.steam.busy() {
+                    return Err("Wait for Steam to finish updating.");
+                }
                 if enabled {
                     let _ = steam::current_exe()?;
                 }
                 let user = steam::active_user()?;
                 return self.queue_launch_with_game(next, user, enabled);
             }
-            Command::CancelSteam => next.clear_pending_steam(),
+            Command::CancelSteam => {
+                if self.steam.busy() {
+                    return Err("Wait for Steam to finish updating.");
+                }
+                next.clear_pending_steam();
+            }
             Command::OpenSupport => {
                 return platform::open_support().map_err(|_| "Couldn’t open your browser.");
             }
@@ -363,12 +383,29 @@ impl Controller {
         self.save(next)
     }
 
+    pub(super) fn queue_clear_steam_home(
+        &mut self,
+        mut next: Settings,
+        user: u32,
+    ) -> Result<(), &'static str> {
+        if self.steam.busy() {
+            return Err("Wait for Steam to finish updating.");
+        }
+        next.pending_steam_user = Some(user);
+        next.pending_steam_home = false;
+        next.pending_steam_clear_home = true;
+        self.save(next)
+    }
+
     pub(super) fn queue_launch_with_game(
         &mut self,
         mut next: Settings,
         user: u32,
         enabled: bool,
     ) -> Result<(), &'static str> {
+        if self.steam.busy() {
+            return Err("Wait for Steam to finish updating.");
+        }
         next.pending_steam_user = Some(user);
         next.pending_steam_launch = Some(enabled);
         self.save(next)?;

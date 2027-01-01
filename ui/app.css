@@ -136,7 +136,8 @@
 
 #steamRow, #steamStatusRow { flex-wrap: wrap; gap: 8px; }
 #steamRow > span, #steamStatusRow > span { flex: 1 1 8rem; white-space: normal; overflow-wrap: anywhere; }
-#steamRow > button, #steamStatusRow > button { margin-left: auto; }
+#steamRow .settings-actions { display: flex; align-items: center; gap: 8px; flex: none; margin-left: auto; }
+#steamStatusRow > button { margin-left: auto; }
 #updateStatus { font-size: var(--small); color: var(--muted); padding-block: 8px; }
 #updateStatus:empty { display: none; }
 #updatesGroup .settings-row { margin-top: 4px; }

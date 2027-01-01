@@ -534,7 +534,10 @@
                 <label class="switch-row"><span>Start with Windows</span><input id="swStartup" type="checkbox" role="switch"></label>
                 <div id="steamRow" class="settings-row">
                   <span>Steam home</span>
-                  <button id="steamQueueBtn" type="button" class="sm">Set to home</button>
+                  <div class="settings-actions">
+                    <button id="steamClearBtn" type="button" class="sm" hidden>Clear</button>
+                    <button id="steamQueueBtn" type="button" class="sm">Set to home</button>
+                  </div>
                 </div>
                 <div id="steamStatusRow" class="settings-row" hidden>
                   <span id="steamStatus" class="count-text"></span>

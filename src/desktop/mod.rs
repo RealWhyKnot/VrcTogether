@@ -49,7 +49,7 @@ struct Controller {
     cfg: Settings,
     config_error: Option<&'static str>,
     startup: bool,
-    launch_with_game: bool,
+    steam_state: steam::InstalledState,
     watch_mode: bool,
     exit_with_game: bool,
     seen_game: bool,
@@ -97,7 +97,7 @@ impl Controller {
         session.local_user = auth.account.as_ref().map(|(_, a)| a.id.clone());
         let config_path = dir.join("settings.json");
         let startup = app.autolaunch().is_enabled().unwrap_or(false);
-        let launch_with_game = steam::launch_with_game_installed();
+        let steam_state = steam::installed_state();
         let (companion_tx, companion_rx) = mpsc::channel(32);
         Self {
             app,
@@ -106,7 +106,7 @@ impl Controller {
             cfg: Settings::default(),
             config_error: None,
             startup,
-            launch_with_game,
+            steam_state,
             watch_mode: false,
             exit_with_game: !startup,
             seen_game: false,
@@ -416,7 +416,7 @@ impl Controller {
                         if self.startup {
                             self.set_exit_with_game(false);
                         }
-                        self.launch_with_game = steam::launch_with_game_installed();
+                        self.steam_state = steam::installed_state();
                         checked = Instant::now();
                     }
                     self.tick(&mut initial_quiet);

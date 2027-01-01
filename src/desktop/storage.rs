@@ -6,7 +6,7 @@ use std::{
     sync::{Mutex, PoisonError},
     time::{Duration, SystemTime},
 };
-use vrctogether::vdf::{SteamOptions, WrapperOp};
+use vrctogether::vdf::{HomeOp, SteamOptions, WrapperOp};
 
 const LOG_MAX_BYTES: u64 = 2 * 1024 * 1024;
 const LOG_MAX_BACKUPS: usize = 3;
@@ -134,6 +134,7 @@ impl Controller {
             && (next.home != self.cfg.home
                 || next.pending_steam_user != self.cfg.pending_steam_user
                 || next.pending_steam_home != self.cfg.pending_steam_home
+                || next.pending_steam_clear_home != self.cfg.pending_steam_clear_home
                 || next.pending_steam_launch != self.cfg.pending_steam_launch)
         {
             return Err("Wait for Steam to finish updating.");
@@ -225,6 +226,7 @@ impl Controller {
         }
         if self.cfg.pending_steam_user != next.pending_steam_user
             || self.cfg.pending_steam_home != next.pending_steam_home
+            || self.cfg.pending_steam_clear_home != next.pending_steam_clear_home
             || self.cfg.pending_steam_launch != next.pending_steam_launch
             || self.cfg.home_enabled != next.home_enabled
         {
@@ -266,9 +268,13 @@ impl Controller {
         let Some(user) = self.cfg.pending_steam_user else {
             return;
         };
-        let home = (self.cfg.pending_steam_home && self.cfg.home_enabled)
-            .then(|| self.cfg.home.as_ref().map(|h| h.link.clone()))
-            .flatten();
+        let home = if self.cfg.pending_steam_clear_home {
+            Some(HomeOp::Clear)
+        } else if self.cfg.pending_steam_home && self.cfg.home_enabled {
+            self.cfg.home.as_ref().map(|h| HomeOp::Set(h.link.clone()))
+        } else {
+            None
+        };
         let wrapper = match self.cfg.pending_steam_launch {
             Some(true) => match steam::current_exe() {
                 Ok(exe) => Some(WrapperOp::Set(exe)),
@@ -322,7 +328,7 @@ impl Controller {
                 let mut cfg = self.cfg.clone();
                 cfg.clear_pending_steam();
                 self.save(cfg)?;
-                self.launch_with_game = steam::launch_with_game_installed();
+                self.steam_state = steam::installed_state();
             }
             Ok(state)
         });

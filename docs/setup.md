@@ -125,7 +125,7 @@ VRC Together doesn't write to `localconfig.vdf` until VRChat and any other Steam
 
 VRC Together only replaces the VRChat link in your launch options and leaves other flags alone. If Steam is open, it asks Steam to close before writing `localconfig.vdf` and starts Steam back up afterward.
 
-Removing a saved home leaves Steam alone. To undo the change in Steam, right-click VRChat in your library, open **Properties** and delete just the `vrchat://` link from **Launch Options**. There's a backup named `localconfig.vdf.vrctogether.bak` next to `localconfig.vdf`. Restoring it also undoes any Steam settings you changed since that first backup.
+Deleting your saved home won't affect Steam. If Steam has a `vrchat://` link set, you'll see **Clear** next to **Steam home** in **Settings** → **Startup**, which will delete it for you. A backup called `localconfig.vdf.vrctogether.bak` will exist alongside `localconfig.vdf` but restoring that will wipe any Steam changes you've made since the original backup.
 
 ## Troubleshooting
 

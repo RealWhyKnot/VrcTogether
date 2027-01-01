@@ -48,6 +48,7 @@ pub struct Settings {
     pub auto_updates: bool,
     pub pending_steam_user: Option<u32>,
     pub pending_steam_home: bool,
+    pub pending_steam_clear_home: bool,
     pub pending_steam_launch: Option<bool>,
     pub settle_delay_ms: u64,
 }
@@ -68,6 +69,7 @@ impl Default for Settings {
             auto_updates: true,
             pending_steam_user: None,
             pending_steam_home: false,
+            pending_steam_clear_home: false,
             pending_steam_launch: None,
             settle_delay_ms: 1200,
         }
@@ -91,6 +93,7 @@ struct StoredSettings {
     auto_updates: bool,
     pending_steam_user: Option<u32>,
     pending_steam_home: bool,
+    pending_steam_clear_home: bool,
     pending_steam_launch: Option<bool>,
     settle_delay_ms: u64,
 }
@@ -113,6 +116,7 @@ impl Default for StoredSettings {
             auto_updates: base.auto_updates,
             pending_steam_user: base.pending_steam_user,
             pending_steam_home: base.pending_steam_home,
+            pending_steam_clear_home: base.pending_steam_clear_home,
             pending_steam_launch: base.pending_steam_launch,
             settle_delay_ms: base.settle_delay_ms,
         }
@@ -234,7 +238,7 @@ impl Settings {
 
     pub fn clear_pending_steam_home(&mut self) {
         self.pending_steam_home = false;
-        if self.pending_steam_launch.is_none() {
+        if !self.pending_steam_clear_home && self.pending_steam_launch.is_none() {
             self.pending_steam_user = None;
         }
     }
@@ -242,6 +246,7 @@ impl Settings {
     pub fn clear_pending_steam(&mut self) {
         self.pending_steam_user = None;
         self.pending_steam_home = false;
+        self.pending_steam_clear_home = false;
         self.pending_steam_launch = None;
     }
 
@@ -378,18 +383,16 @@ impl Settings {
         if (self.open_invites || self.auto_accept_requests) && self.friends.is_empty() {
             return Err("Add a friend first.");
         }
+        if self.pending_steam_home && self.pending_steam_clear_home {
+            return Err("Check the delay and Steam account in settings.");
+        }
         if (self.redirect_home || self.pending_steam_home) && self.home.is_none() {
             return Err("Choose a home instance first.");
         }
-        if self.pending_steam_user.is_none()
-            && (self.pending_steam_home || self.pending_steam_launch.is_some())
-        {
-            return Err("Check the delay and Steam account in settings.");
-        }
-        if self.pending_steam_user.is_some()
-            && !self.pending_steam_home
-            && self.pending_steam_launch.is_none()
-        {
+        let has_pending_steam = self.pending_steam_home
+            || self.pending_steam_clear_home
+            || self.pending_steam_launch.is_some();
+        if self.pending_steam_user.is_some() != has_pending_steam {
             return Err("Check the delay and Steam account in settings.");
         }
         if !(1..=60_000).contains(&self.settle_delay_ms) || self.pending_steam_user == Some(0) {
@@ -419,7 +422,9 @@ impl Settings {
             stored.home = Some(first);
         }
         let pending_steam_home = stored.pending_steam_home
-            || (stored.pending_steam_user.is_some() && stored.pending_steam_launch.is_none());
+            || (stored.pending_steam_user.is_some()
+                && !stored.pending_steam_clear_home
+                && stored.pending_steam_launch.is_none());
         let settings = Self {
             party_enabled: stored.party_enabled,
             home_enabled: stored.home_enabled,
@@ -434,6 +439,7 @@ impl Settings {
             auto_updates: stored.auto_updates,
             pending_steam_user: stored.pending_steam_user,
             pending_steam_home,
+            pending_steam_clear_home: stored.pending_steam_clear_home,
             pending_steam_launch: stored.pending_steam_launch,
             settle_delay_ms: stored.settle_delay_ms,
         };

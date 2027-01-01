@@ -17,6 +17,12 @@ const UNAVAILABLE: &str = "Start Steam and sign in, then try again.";
 const RETRY: &str = "Couldn’t update Steam. Check the file and try again.";
 const STOPPED: &str = "Steam didn’t restart. Open Steam to continue.";
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct InstalledState {
+    pub launch_with_game: bool,
+    pub home_link: bool,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Outcome {
     Applied,
@@ -109,17 +115,25 @@ pub fn current_exe() -> Result<PathBuf, &'static str> {
     Ok(exe)
 }
 
-pub fn launch_with_game_installed() -> bool {
+pub fn installed_state() -> InstalledState {
     let Ok(user) = active_user() else {
-        return false;
+        return InstalledState::default();
     };
     let Ok((_, path)) = install(user) else {
-        return false;
+        return InstalledState::default();
     };
-    let Ok(exe) = current_exe() else {
-        return false;
-    };
-    vdf::is_wrapper_installed(&path, &exe).unwrap_or(false)
+    if let Ok(exe) = current_exe() {
+        return vdf::inspect_installed(&path, &exe)
+            .map(|opts| InstalledState {
+                launch_with_game: opts.wrapper,
+                home_link: opts.home_link,
+            })
+            .unwrap_or_default();
+    }
+    InstalledState {
+        launch_with_game: false,
+        home_link: vdf::is_home_link_installed(&path).unwrap_or(false),
+    }
 }
 
 pub async fn apply(user: u32, options: SteamOptions) -> Result<Outcome, &'static str> {

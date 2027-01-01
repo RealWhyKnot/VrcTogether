@@ -15,14 +15,26 @@ const FORMAT: &str = "Steam’s localconfig.vdf has an unexpected format.";
 const MISSING: &str = "Open VRChat from Steam once, then try again.";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub enum HomeOp {
+    Set(Launch),
+    Clear,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum WrapperOp {
     Set(PathBuf),
     Clear,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct InstalledOptions {
+    pub wrapper: bool,
+    pub home_link: bool,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SteamOptions {
-    pub home: Option<Launch>,
+    pub home: Option<HomeOp>,
     pub wrapper: Option<WrapperOp>,
 }
 
@@ -139,86 +151,214 @@ impl Reader<'_> {
     }
 }
 
-fn replace_link(options: &str, url: &str) -> String {
-    let mut flags = String::new();
-    let mut cursor = 0;
-    let mut command_end = None;
-    let mut inside = false;
-    let mut start = None;
-    for (pos, c) in options
-        .char_indices()
-        .chain(std::iter::once((options.len(), ' ')))
-    {
-        if c == '"' {
-            inside = !inside;
+struct RawToken {
+    range: Range<usize>,
+    plain: String,
+    ends_with_bare_backslash: bool,
+}
+
+#[derive(Default)]
+struct TokenScan {
+    tokens: Vec<RawToken>,
+    start: Option<usize>,
+    plain: String,
+    inside: bool,
+    bare_backslash: bool,
+}
+
+impl TokenScan {
+    fn flush(&mut self, end: usize) {
+        if let Some(left) = self.start.take() {
+            self.tokens.push(RawToken {
+                range: left..end,
+                plain: std::mem::take(&mut self.plain),
+                ends_with_bare_backslash: std::mem::take(&mut self.bare_backslash),
+            });
         }
-        if c.is_whitespace() && (!inside || pos == options.len()) {
-            if let Some(left) = start.take() {
-                let raw: &str = &options[left..pos];
-                let arg = raw
-                    .strip_prefix("\\\"")
-                    .and_then(|s| s.strip_suffix("\\\""))
-                    .unwrap_or(raw);
-                if arg.eq_ignore_ascii_case("%command%") {
-                    command_end = Some(pos);
-                } else if arg
-                    .get(..9)
-                    .is_some_and(|s| s.eq_ignore_ascii_case("vrchat://"))
-                {
-                    if cursor == 0 {
-                        flags.push_str(&options[cursor..left]);
-                        if raw == arg {
-                            flags.push_str(url);
-                        } else {
-                            flags.push_str(&format!("\\\"{url}\\\""));
-                        }
-                    } else {
-                        let gap = options[cursor..left].trim_end();
-                        if !gap.is_empty() {
-                            flags.push_str(gap);
-                        }
-                    }
-                    cursor = pos;
-                }
-            }
-        } else if start.is_none() {
-            start = Some(pos);
-        }
-    }
-    flags.push_str(&options[cursor..]);
-    if cursor != 0 {
-        flags
-    } else if let Some(pos) = command_end {
-        flags.insert_str(pos, &format!(" {url}"));
-        flags
-    } else if flags.trim().is_empty() {
-        url.to_owned()
-    } else {
-        format!("{url} {}", flags.trim())
     }
 }
 
-fn vdf_unescape(raw: &str) -> Result<String, &'static str> {
-    let mut out = String::with_capacity(raw.len());
-    let mut chars = raw.chars();
-    while let Some(c) = chars.next() {
+fn scan_raw_tokens(options: &str) -> Result<Vec<RawToken>, &'static str> {
+    let mut scan = TokenScan::default();
+    let mut pos = 0;
+    while pos < options.len() {
+        let c = options[pos..].chars().next().ok_or(FORMAT)?;
         if c == '\\' {
-            let next = chars.next().ok_or(FORMAT)?;
+            let next = options[pos + 1..].chars().next().ok_or(FORMAT)?;
             match next {
-                '\\' => out.push('\\'),
-                '"' => out.push('"'),
-                'n' => out.push('\n'),
-                't' => out.push('\t'),
+                '\\' | '"' => {
+                    scan.start.get_or_insert(pos);
+                    if next == '"' {
+                        scan.inside = !scan.inside;
+                    }
+                    scan.plain.push(next);
+                    scan.bare_backslash = false;
+                    pos += 2;
+                }
+                'n' | 't' => {
+                    if scan.inside {
+                        scan.start.get_or_insert(pos);
+                        scan.plain.push(if next == 'n' { '\n' } else { '\t' });
+                        scan.bare_backslash = false;
+                    } else {
+                        scan.flush(pos);
+                    }
+                    pos += 2;
+                }
+                other if other.is_ascii_whitespace() => {
+                    scan.start.get_or_insert(pos);
+                    scan.plain.push('\\');
+                    scan.bare_backslash = true;
+                    pos += 1;
+                }
                 other => {
-                    out.push('\\');
-                    out.push(other);
+                    scan.start.get_or_insert(pos);
+                    scan.plain.push('\\');
+                    scan.plain.push(other);
+                    scan.bare_backslash = false;
+                    pos += 1 + other.len_utf8();
                 }
             }
+            continue;
+        }
+        if c.is_ascii_whitespace() && !scan.inside {
+            scan.flush(pos);
         } else {
-            out.push(c);
+            scan.start.get_or_insert(pos);
+            if c == '"' {
+                scan.inside = !scan.inside;
+            }
+            scan.plain.push(c);
+            scan.bare_backslash = false;
+        }
+        pos += c.len_utf8();
+    }
+    scan.flush(options.len());
+    Ok(scan.tokens)
+}
+
+fn is_vrchat_link_plain(token: &str) -> bool {
+    unquote(token)
+        .get(..9)
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case("vrchat://"))
+}
+
+fn apply_home(options: &str, op: &HomeOp) -> Result<String, &'static str> {
+    let tokens = scan_raw_tokens(options)?;
+    let mut is_link = Vec::with_capacity(tokens.len());
+    let mut has_link = false;
+    let mut command_end = None;
+    for token in &tokens {
+        let link = is_vrchat_link_plain(&token.plain);
+        if link {
+            has_link = true;
+        } else if is_command_token(&token.plain) {
+            command_end = Some(token.range.end);
+        }
+        is_link.push(link);
+    }
+    match op {
+        HomeOp::Clear => {
+            if !has_link {
+                return Ok(options.to_owned());
+            }
+            let mut out = String::with_capacity(options.len() + 1);
+            let mut prev_end: Option<usize> = None;
+            let mut skipped_since_prev = false;
+            let mut last_bare_backslash = false;
+            for (token, link) in tokens.iter().zip(is_link) {
+                if link {
+                    skipped_since_prev = true;
+                    continue;
+                }
+                if let Some(prev) = prev_end {
+                    if skipped_since_prev {
+                        out.push(' ');
+                    } else {
+                        out.push_str(&options[prev..token.range.start]);
+                    }
+                }
+                out.push_str(&options[token.range.clone()]);
+                prev_end = Some(token.range.end);
+                skipped_since_prev = false;
+                last_bare_backslash = token.ends_with_bare_backslash;
+            }
+            if last_bare_backslash {
+                out.push('\\');
+            }
+            Ok(out)
+        }
+        HomeOp::Set(launch) => {
+            let url = launch.url();
+            if has_link {
+                let mut out = String::with_capacity(options.len() + url.len() + 1);
+                let mut prev_end: Option<usize> = None;
+                let mut replaced = false;
+                let mut skipped_since_prev = false;
+                let mut last_bare_backslash = false;
+                for (token, link) in tokens.iter().zip(is_link) {
+                    if link && replaced {
+                        skipped_since_prev = true;
+                        continue;
+                    }
+                    if let Some(prev) = prev_end {
+                        if skipped_since_prev {
+                            out.push(' ');
+                        } else {
+                            out.push_str(&options[prev..token.range.start]);
+                        }
+                    } else {
+                        out.push_str(&options[..token.range.start]);
+                    }
+                    if link {
+                        let raw = &options[token.range.clone()];
+                        let quoted = raw.starts_with("\\\"") && raw.ends_with("\\\"");
+                        if quoted {
+                            out.push_str("\\\"");
+                            out.push_str(&url);
+                            out.push_str("\\\"");
+                        } else {
+                            out.push_str(&url);
+                        }
+                        replaced = true;
+                        last_bare_backslash = false;
+                    } else {
+                        out.push_str(&options[token.range.clone()]);
+                        last_bare_backslash = token.ends_with_bare_backslash;
+                    }
+                    prev_end = Some(token.range.end);
+                    skipped_since_prev = false;
+                }
+                if let Some(prev) = prev_end
+                    && !skipped_since_prev
+                {
+                    out.push_str(&options[prev..]);
+                } else if last_bare_backslash {
+                    out.push('\\');
+                }
+                return Ok(out);
+            }
+            if let Some(pos) = command_end {
+                let mut out = String::with_capacity(options.len() + url.len() + 1);
+                out.push_str(&options[..pos]);
+                out.push(' ');
+                out.push_str(&url);
+                out.push_str(&options[pos..]);
+                Ok(out)
+            } else if let (Some(first), Some(last)) = (tokens.first(), tokens.last()) {
+                let mut out = String::with_capacity(options.len() + url.len() + 2);
+                out.push_str(&url);
+                out.push(' ');
+                out.push_str(&options[first.range.start..last.range.end]);
+                if last.ends_with_bare_backslash {
+                    out.push('\\');
+                }
+                Ok(out)
+            } else {
+                Ok(url)
+            }
         }
     }
-    Ok(out)
 }
 
 fn vdf_escape(text: &str) -> Result<String, &'static str> {
@@ -233,28 +373,6 @@ fn vdf_escape(text: &str) -> Result<String, &'static str> {
         out.push(c);
     }
     Ok(out)
-}
-
-fn split_args(plain: &str) -> Vec<String> {
-    let mut out = Vec::new();
-    let mut current = String::new();
-    let mut in_quotes = false;
-    for c in plain.chars() {
-        if c == '"' {
-            in_quotes = !in_quotes;
-            current.push(c);
-        } else if c.is_ascii_whitespace() && !in_quotes {
-            if !current.is_empty() {
-                out.push(std::mem::take(&mut current));
-            }
-        } else {
-            current.push(c);
-        }
-    }
-    if !current.is_empty() {
-        out.push(current);
-    }
-    out
 }
 
 fn unquote(token: &str) -> &str {
@@ -281,8 +399,7 @@ fn same_exe(token: &str, exe: &Path) -> bool {
 }
 
 fn apply_wrapper(raw: &str, op: &WrapperOp) -> Result<String, &'static str> {
-    let plain = vdf_unescape(raw)?;
-    let tokens = split_args(&plain);
+    let tokens: Vec<String> = scan_raw_tokens(raw)?.into_iter().map(|t| t.plain).collect();
     let mut kept = Vec::with_capacity(tokens.len());
     let mut i = 0;
     while i < tokens.len() {
@@ -325,7 +442,7 @@ fn apply_wrapper(raw: &str, op: &WrapperOp) -> Result<String, &'static str> {
     vdf_escape(&result_tokens.join(" "))
 }
 
-pub fn has_wrapper(input: &str, exe: &Path) -> Result<bool, &'static str> {
+fn launch_tokens(input: &str) -> Result<Vec<String>, &'static str> {
     let mut reader = Reader {
         text: input,
         pos: usize::from(input.starts_with('\u{feff}')) * 3,
@@ -334,16 +451,44 @@ pub fn has_wrapper(input: &str, exe: &Path) -> Result<bool, &'static str> {
     };
     reader.scan()?;
     let Some(range) = reader.options else {
-        return Ok(false);
+        return Ok(Vec::new());
     };
-    let plain = vdf_unescape(&input[range])?;
-    let tokens = split_args(&plain);
+    Ok(scan_raw_tokens(&input[range])?
+        .into_iter()
+        .map(|t| t.plain)
+        .collect())
+}
+
+fn tokens_have_wrapper(tokens: &[String], exe: &Path) -> bool {
     for idx in 0..tokens.len().saturating_sub(1) {
         if same_exe(&tokens[idx], exe) && is_launch_flag(&tokens[idx + 1]) {
-            return Ok(tokens[idx + 2..].iter().any(|t| is_command_token(t)));
+            return tokens[idx + 2..].iter().any(|t| is_command_token(t));
         }
     }
-    Ok(false)
+    false
+}
+
+pub fn inspect_options(input: &str, exe: &Path) -> Result<InstalledOptions, &'static str> {
+    let tokens = launch_tokens(input)?;
+    Ok(InstalledOptions {
+        wrapper: tokens_have_wrapper(&tokens, exe),
+        home_link: tokens.iter().any(|t| is_vrchat_link_plain(t)),
+    })
+}
+
+pub fn has_wrapper(input: &str, exe: &Path) -> Result<bool, &'static str> {
+    Ok(tokens_have_wrapper(&launch_tokens(input)?, exe))
+}
+
+pub fn has_home_link(input: &str) -> Result<bool, &'static str> {
+    Ok(launch_tokens(input)?
+        .iter()
+        .any(|t| is_vrchat_link_plain(t)))
+}
+
+pub fn inspect_installed(path: &Path, exe: &Path) -> io::Result<InstalledOptions> {
+    let current = read_bounded(path, LIMIT)?;
+    inspect_options(&current, exe).map_err(io::Error::other)
 }
 
 pub fn is_wrapper_installed(path: &Path, exe: &Path) -> io::Result<bool> {
@@ -351,20 +496,12 @@ pub fn is_wrapper_installed(path: &Path, exe: &Path) -> io::Result<bool> {
     has_wrapper(&current, exe).map_err(io::Error::other)
 }
 
+pub fn is_home_link_installed(path: &Path) -> io::Result<bool> {
+    let current = read_bounded(path, LIMIT)?;
+    has_home_link(&current).map_err(io::Error::other)
+}
+
 pub fn update_options(input: &str, options: &SteamOptions) -> Result<String, &'static str> {
-    if options.wrapper.is_none() {
-        if let Some(link) = &options.home {
-            return update(input, link);
-        }
-        let mut reader = Reader {
-            text: input,
-            pos: usize::from(input.starts_with('\u{feff}')) * 3,
-            close: None,
-            options: None,
-        };
-        reader.scan()?;
-        return Ok(input.to_owned());
-    }
     let mut reader = Reader {
         text: input,
         pos: usize::from(input.starts_with('\u{feff}')) * 3,
@@ -372,13 +509,16 @@ pub fn update_options(input: &str, options: &SteamOptions) -> Result<String, &'s
         options: None,
     };
     let close = reader.scan()?;
+    if options.wrapper.is_none() && options.home.is_none() {
+        return Ok(input.to_owned());
+    }
     let current_raw = reader.options.clone().map_or("", |r| &input[r]);
     let mut next_raw = match &options.wrapper {
         Some(op) => apply_wrapper(current_raw, op)?,
         None => current_raw.to_owned(),
     };
-    if let Some(link) = &options.home {
-        next_raw = replace_link(&next_raw, &link.url());
+    if let Some(op) = &options.home {
+        next_raw = apply_home(&next_raw, op)?;
     }
     let mut result = input.to_owned();
     if let Some(range) = reader.options {
@@ -400,31 +540,13 @@ pub fn update_options(input: &str, options: &SteamOptions) -> Result<String, &'s
 }
 
 pub fn update(input: &str, link: &Launch) -> Result<String, &'static str> {
-    let mut reader = Reader {
-        text: input,
-        pos: usize::from(input.starts_with('\u{feff}')) * 3,
-        close: None,
-        options: None,
-    };
-    let close = reader.scan()?;
-    let mut result = input.to_owned();
-    let url = link.url();
-    if let Some(range) = reader.options {
-        result.replace_range(range.clone(), &replace_link(&input[range], &url));
-    } else {
-        let line_start = input[..close].rfind('\n').map_or(0, |p| p + 1);
-        let indent = &input[line_start..close];
-        let newline = if input.contains("\r\n") { "\r\n" } else { "\n" };
-        if indent.trim().is_empty() {
-            result.insert_str(
-                line_start,
-                &format!("{indent}\t\"LaunchOptions\"\t\t\"{url}\"{newline}"),
-            );
-        } else {
-            result.insert_str(close, &format!(" \"LaunchOptions\" \"{url}\" "));
-        }
-    }
-    Ok(result)
+    update_options(
+        input,
+        &SteamOptions {
+            home: Some(HomeOp::Set(link.clone())),
+            wrapper: None,
+        },
+    )
 }
 
 pub fn needs_change(path: &Path, link: &Launch) -> io::Result<bool> {
@@ -441,7 +563,7 @@ pub fn apply(path: &Path, link: &Launch) -> io::Result<bool> {
     apply_options(
         path,
         &SteamOptions {
-            home: Some(link.clone()),
+            home: Some(HomeOp::Set(link.clone())),
             wrapper: None,
         },
     )
