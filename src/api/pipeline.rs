@@ -3,13 +3,13 @@ use crate::{
     config::sanitize_text,
     links::{Launch, UserId},
 };
-use futures_util::StreamExt;
+use futures_util::{SinkExt, StreamExt};
 use serde_json::Value;
 use std::time::Duration;
 use tokio::{
     sync::mpsc,
     task::JoinHandle,
-    time::{Instant, sleep, timeout},
+    time::{Instant, MissedTickBehavior, interval_at, sleep, sleep_until, timeout},
 };
 use tokio_tungstenite::{
     connect_async,
@@ -25,6 +25,8 @@ use zeroize::Zeroizing;
 
 const MAX_FRAME: usize = 256 * 1024;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
+const PING_INTERVAL: Duration = Duration::from_secs(30);
+const READ_TIMEOUT: Duration = Duration::from_secs(75);
 const STABLE_WINDOW: Duration = Duration::from_secs(30);
 const BACKOFF_SECONDS: [u64; 5] = [2, 5, 15, 30, 60];
 
@@ -63,11 +65,19 @@ pub struct Pipeline {
 
 impl Pipeline {
     pub fn start(api: &Api) -> Option<Self> {
+        Self::start_with_timing(api, PING_INTERVAL, READ_TIMEOUT)
+    }
+
+    pub fn start_with_timing(
+        api: &Api,
+        ping_interval: Duration,
+        read_timeout: Duration,
+    ) -> Option<Self> {
         let cookies = api.session_cookies()?;
         let url = build_url(api.origin(), &cookies.auth)?;
         let agent = api.agent().to_owned();
         let (tx, rx) = mpsc::channel(128);
-        let task = tokio::spawn(run_loop(url, agent, tx));
+        let task = tokio::spawn(run_loop(url, agent, tx, ping_interval, read_timeout));
         Some(Self { task, rx })
     }
 
@@ -96,7 +106,13 @@ fn build_url(origin: &Url, auth: &str) -> Option<Zeroizing<String>> {
     Some(Zeroizing::new(url.into()))
 }
 
-async fn run_loop(url: Zeroizing<String>, agent: String, tx: mpsc::Sender<PipelineEvent>) {
+async fn run_loop(
+    url: Zeroizing<String>,
+    agent: String,
+    tx: mpsc::Sender<PipelineEvent>,
+    ping_interval: Duration,
+    read_timeout: Duration,
+) {
     let mut attempt = 0usize;
     loop {
         let connected_at = Instant::now();
@@ -108,29 +124,50 @@ async fn run_loop(url: Zeroizing<String>, agent: String, tx: mpsc::Sender<Pipeli
                     return;
                 }
                 let mut auth_err = false;
-                while let Some(frame) = socket.next().await {
-                    let Ok(msg) = frame else {
-                        break;
-                    };
-                    match msg {
-                        Message::Text(text) => {
-                            if text.len() > MAX_FRAME {
-                                continue;
-                            }
-                            if let Some(event) = parse_frame(text.as_str()) {
-                                let is_auth = matches!(event, PipelineEvent::AuthError);
-                                if tx.send(event).await.is_err() {
-                                    return;
-                                }
-                                if is_auth {
-                                    auth_err = true;
-                                    break;
-                                }
+                let mut ping = interval_at(Instant::now() + ping_interval, ping_interval);
+                ping.set_missed_tick_behavior(MissedTickBehavior::Delay);
+                let mut deadline = Instant::now() + read_timeout;
+                let send_limit = ping_interval.min(CONNECT_TIMEOUT);
+                loop {
+                    tokio::select! {
+                        () = sleep_until(deadline) => break,
+                        _ = ping.tick() => {
+                            if !matches!(
+                                timeout(send_limit, socket.send(Message::Ping(Default::default())))
+                                    .await,
+                                Ok(Ok(()))
+                            ) {
+                                break;
                             }
                         }
-                        Message::Close(_) => break,
-                        Message::Ping(_) | Message::Pong(_) | Message::Binary(_) => {}
-                        Message::Frame(_) => {}
+                        frame = socket.next() => {
+                            let Some(Ok(msg)) = frame else {
+                                break;
+                            };
+                            deadline = Instant::now() + read_timeout;
+                            match msg {
+                                Message::Text(text) => {
+                                    if text.len() > MAX_FRAME {
+                                        continue;
+                                    }
+                                    if let Some(event) = parse_frame(text.as_str()) {
+                                        let is_auth = matches!(event, PipelineEvent::AuthError);
+                                        if tx.send(event).await.is_err() {
+                                            return;
+                                        }
+                                        if is_auth {
+                                            auth_err = true;
+                                            break;
+                                        }
+                                    }
+                                }
+                                Message::Close(_) => break,
+                                Message::Ping(_)
+                                | Message::Pong(_)
+                                | Message::Binary(_)
+                                | Message::Frame(_) => {}
+                            }
+                        }
                     }
                 }
                 auth_err

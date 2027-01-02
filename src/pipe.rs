@@ -6,7 +6,8 @@ use tokio::{
 };
 
 pub const VRCHAT: &str = r"\\.\pipe\VRChatURLLaunchPipe";
-const SECURITY_ANONYMOUS: u32 = 0;
+const SECURITY_SQOS_PRESENT: u32 = 0x0010_0000;
+const SECURITY_ANONYMOUS: u32 = SECURITY_SQOS_PRESENT;
 
 pub async fn write(name: &str, link: &str, limit: Duration) -> io::Result<()> {
     write_checked(name, link, limit, |_| Ok(())).await
