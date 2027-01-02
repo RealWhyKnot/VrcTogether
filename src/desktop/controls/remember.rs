@@ -215,6 +215,7 @@ pub(super) struct Store {
     dir: Arc<PathBuf>,
     path: Arc<PathBuf>,
     legacy_path: Arc<PathBuf>,
+    write_lock: Arc<Mutex<()>>,
     values: Arc<Mutex<Result<Vec<Arc<Link>>>>>,
 }
 
@@ -268,6 +269,7 @@ impl Store {
         let legacy_path = dir.join("avatar-link.bin");
         Self {
             dir: Arc::new(dir.to_path_buf()),
+            write_lock: Arc::new(Mutex::new(())),
             values: Arc::new(Mutex::new(read_all(&path, &legacy_path))),
             path: Arc::new(path),
             legacy_path: Arc::new(legacy_path),
@@ -364,43 +366,48 @@ impl Store {
         if !link.valid() {
             return Err(SAVE.into());
         }
-        let existing = self.links().unwrap_or_default();
-        let mut next: Vec<Link> = existing.into_iter().map(|l| (*l).clone()).collect();
-        if let Some(slot) = next.iter_mut().find(|l| l.id == link.id) {
-            *slot = link.clone();
-        } else {
-            if next.len() >= MAX_LINKS {
-                return Err("You can remember up to 6 friends.".into());
-            }
-            next.push(link.clone());
-        }
-        let stored = StoredLinks {
-            links: next.clone(),
-        };
-        let path = Arc::clone(&self.path);
-        let temp = tokio::task::spawn_blocking(move || seal(&path, LINKS_PURPOSE, &stored))
-            .await
-            .map_err(|_| SAVE)??;
+        let write_lock = Arc::clone(&self.write_lock);
+        let values = Arc::clone(&self.values);
         let path = Arc::clone(&self.path);
         let legacy = Arc::clone(&self.legacy_path);
-        let values = Arc::clone(&self.values);
-        let saved_arc = Arc::new(link);
-        let all_arcs: Vec<Arc<Link>> = next.into_iter().map(Arc::new).collect();
-        permission.apply(|| {
-            let mut slot = values.lock().map_err(|_| SAVE)?;
-            if temp.persist(&*path).is_err() {
-                if path.exists() {
-                    let _ = sealed::remove_or_revoke(&path);
-                    *slot = Err(REMOVE.into());
+        let permission = permission.clone();
+        tokio::task::spawn_blocking(move || {
+            let _write = write_lock.lock().map_err(|_| SAVE)?;
+            permission.apply(|| Ok(()))?;
+            let existing = values.lock().map_err(|_| SAVE)?.clone()?;
+            let mut next: Vec<Link> = existing.into_iter().map(|l| (*l).clone()).collect();
+            if let Some(slot) = next.iter_mut().find(|l| l.id == link.id) {
+                *slot = link.clone();
+            } else {
+                if next.len() >= MAX_LINKS {
+                    return Err("You can remember up to 6 friends.".into());
                 }
-                return Err(SAVE);
+                next.push(link.clone());
             }
-            let _ = std::fs::remove_file(&*legacy);
-            let _ = std::fs::remove_file(legacy.with_extension("revoked"));
-            *slot = Ok(all_arcs);
-            Ok(())
-        })?;
-        Ok(saved_arc)
+            let stored = StoredLinks {
+                links: next.clone(),
+            };
+            let temp = seal(&path, LINKS_PURPOSE, &stored)?;
+            let saved_arc = Arc::new(link);
+            let all_arcs: Vec<Arc<Link>> = next.into_iter().map(Arc::new).collect();
+            permission.apply(|| {
+                let mut slot = values.lock().map_err(|_| SAVE)?;
+                if temp.persist(&*path).is_err() {
+                    if path.exists() {
+                        let _ = sealed::remove_or_revoke(&path);
+                        *slot = Err(REMOVE.into());
+                    }
+                    return Err(SAVE);
+                }
+                let _ = std::fs::remove_file(&*legacy);
+                let _ = std::fs::remove_file(legacy.with_extension("revoked"));
+                *slot = Ok(all_arcs);
+                Ok(())
+            })?;
+            Ok(saved_arc)
+        })
+        .await
+        .map_err(|_| SAVE)?
     }
 
     pub fn update_meta(
@@ -411,6 +418,7 @@ impl Store {
         follow_friend: Option<bool>,
         paused: Option<bool>,
     ) -> Result<Arc<Link>> {
+        let _write = self.write_lock.lock().map_err(|_| SAVE)?;
         let mut slot = self.values.lock().map_err(|_| SAVE)?;
         let current = slot.as_ref().map_err(|_| UNAVAILABLE)?;
         let mut next: Vec<Link> = current.iter().map(|l| (**l).clone()).collect();
@@ -444,6 +452,7 @@ impl Store {
         user: Option<&UserId>,
         patch: AccessPatch,
     ) -> Result<Arc<Link>> {
+        let _write = self.write_lock.lock().map_err(|_| SAVE)?;
         let mut slot = self.values.lock().map_err(|_| SAVE)?;
         let current = slot.as_ref().map_err(|_| UNAVAILABLE)?;
         let mut next: Vec<Link> = current.iter().map(|l| (**l).clone()).collect();
@@ -486,13 +495,11 @@ impl Store {
     }
 
     pub fn forget_one(&self, id: &str) -> Result<()> {
+        let _write = self.write_lock.lock().map_err(|_| REMOVE)?;
         let mut slot = self.values.lock().map_err(|_| REMOVE)?;
         let current = match slot.as_ref() {
             Ok(list) => list.clone(),
-            Err(_) => {
-                drop(slot);
-                return self.forget_all();
-            }
+            Err(_) => return self.forget_all_locked(&mut slot),
         };
         let next: Vec<Link> = current
             .into_iter()
@@ -500,8 +507,7 @@ impl Store {
             .map(|l| (*l).clone())
             .collect();
         if next.is_empty() {
-            drop(slot);
-            return self.forget_all();
+            return self.forget_all_locked(&mut slot);
         }
         let stored = StoredLinks {
             links: next.clone(),
@@ -518,7 +524,12 @@ impl Store {
     }
 
     pub fn forget_all(&self) -> Result<()> {
+        let _write = self.write_lock.lock().map_err(|_| REMOVE)?;
         let mut slot = self.values.lock().map_err(|_| REMOVE)?;
+        self.forget_all_locked(&mut slot)
+    }
+
+    fn forget_all_locked(&self, slot: &mut Result<Vec<Arc<Link>>>) -> Result<()> {
         let current_ok = sealed::remove_or_revoke(&self.path);
         let legacy_ok = sealed::remove_or_revoke(&self.legacy_path);
         if !(current_ok && legacy_ok) {
