@@ -117,15 +117,15 @@ Closing the window while VRChat is closed exits VRC Together unless **Start with
 
 VRC Together doesn't write to `localconfig.vdf` until VRChat and any other Steam games are finished shutting down. When it does, it will copy the original into `localconfig.vdf.vrctogether.bak`, not touch your other flags or shared home link, and only apply its own wrapper. If you turn **Launch with VRChat** back off, it will remove only the wrapper.
 
-### Set your Steam home
+### Set VRChat launch parameters
 
 1. Save a home and sign in to Steam on this PC.
-2. Under **Settings** → **Startup**, click **Set to home** next to **Steam home** and confirm.
+2. Under **Settings** → **Startup**, click **Set to home** next to **Launch parameters** and confirm.
 3. Leave VRC Together running. It waits until VRChat and any other Steam games close, and you can click **Cancel** while it waits.
 
 VRC Together only replaces the VRChat link in your launch options and leaves other flags alone. If Steam is open, it asks Steam to close before writing `localconfig.vdf` and starts Steam back up afterward.
 
-Deleting your saved home won't affect Steam. If Steam has a `vrchat://` link set, you'll see **Clear** next to **Steam home** in **Settings** → **Startup**, which will delete it for you. A backup called `localconfig.vdf.vrctogether.bak` will exist alongside `localconfig.vdf` but restoring that will wipe any Steam changes you've made since the original backup.
+Deleting your saved home won't affect Steam. If Steam has a `vrchat://` link set, you'll see **Clear** next to **Launch parameters** in **Settings** → **Startup**, which will delete it for you. A backup called `localconfig.vdf.vrctogether.bak` will exist alongside `localconfig.vdf` but restoring that will wipe any Steam changes you've made since the original backup.
 
 ## Troubleshooting
 

@@ -159,7 +159,7 @@ function renderSettings(s) {
   byId("steamStatusRow").classList.toggle("error", Boolean(s.steamMessage?.error));
   visible("steamCancelBtn", pendingSteam);
   byId("steamClearBtn").disabled = Boolean(s.steamBusy || pendingClearHome);
-  byId("steamClearBtn").title = "Remove the VRChat launch link from Steam";
+  byId("steamClearBtn").title = "Remove the world link from VRChat’s launch parameters";
   byId("steamQueueBtn").disabled = Boolean(!cfg.home || s.steamBusy || s.pendingSteamHome);
   byId("steamQueueBtn").title = cfg.home
     ? "Start VRChat in your active home when launching from Steam"
@@ -267,8 +267,8 @@ function bindStatic() {
   click("steamClearBtn", async () => {
     if (state.steamBusy || state.pendingSteamClearHome) return;
     if (!await confirmAction(
-      "Clear Steam home?",
-      "Steam will restart once games close to remove the home link from VRChat’s launch options.",
+      "Clear launch parameters?",
+      "Steam will restart once games close to remove the world link from VRChat’s launch parameters.",
       "Clear",
       false
     )) return;
@@ -279,7 +279,7 @@ function bindStatic() {
     const home = state.settings?.home;
     if (!home || state.steamBusy || state.pendingSteamHome) return;
     const room = home.name || "your active home";
-    if (!await confirmAction("Change Steam launch option?", `Steam will restart to make ${room} your starting room in VRChat.`, "Set to home", false)) return;
+    if (!await confirmAction("Update launch parameters?", `Steam will restart to make ${room} your starting room in VRChat.`, "Set to home", false)) return;
     if (!state.settings?.homeEnabled || home.link !== state.settings.home?.link) {
       showFeedback("Your home changed. Check it before updating Steam.", true);
       return;

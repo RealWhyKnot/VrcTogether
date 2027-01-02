@@ -53,13 +53,13 @@ The relay doesn't get your VRChat login, invite codes, toggles, looks, or room l
 
 Signed release builds check GitHub for a version file and download newer installers from GitHub Releases. Turn off **Automatic updates** in **Settings** if you don't want background checks. Manual checks still work.
 
-**Start with Windows** adds a startup entry under your Windows user. Turning on **Launch with VRChat** adds VRC Together's `--launch-with-game` wrapper to VRChat's Steam launch options in `localconfig.vdf` after saving a first-time backup. Turning it back off in Settings clears the wrapper again. Letting the app change Steam home options also copies your active Steam account's `localconfig.vdf` to that backup first and only edits VRChat's launch link. Either file can contain sensitive Steam data.
+**Start with Windows** adds a startup entry under your Windows user. Turning on **Launch with VRChat** adds VRC Together's `--launch-with-game` wrapper to VRChat's Steam launch options in `localconfig.vdf` after saving a first-time backup. Turning it back off in Settings clears the wrapper again. Letting the app change launch parameters also copies your active Steam account's `localconfig.vdf` to that backup first and only edits VRChat's launch link. Either file can contain sensitive Steam data.
 
 ## Remove your data
 
 To unpair with someone, pick their name in **Avatars**, open the connection settings and choose **Forget friend**. That deletes the key on your PC. Your friend can do the same on theirs. Signing out of VRChat leaves your pairings alone.
 
-To remove the rest, turn off **Start with Windows**, cancel any pending Steam change, sign out, and quit from the tray. You can then delete the app's local data folder. If you changed Steam launch options, [remove the link in Steam](setup.md#change-where-steam-starts-vrchat) and decide whether to keep the backup.
+To remove the rest, turn off **Start with Windows**, cancel any pending Steam change, sign out, and quit from the tray. You can then delete the app's local data folder. If you changed Steam launch options, [clear the launch parameters](setup.md#set-vrchat-launch-parameters) and decide whether to keep the backup.
 
 Keep settings, Steam files, VRChat logs, private links, saved connections, invite codes, and device codes out of issue reports.
 
