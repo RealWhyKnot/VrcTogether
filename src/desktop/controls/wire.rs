@@ -59,20 +59,25 @@ fn encode_chunked(kind: u8, payload: &[u8]) -> Result<Vec<[u8; 19]>> {
         .collect()
 }
 
+async fn receive_non_heartbeat(channel: &mut Channel, limit: Duration) -> Result<Vec<u8>> {
+    let deadline = tokio::time::Instant::now() + limit;
+    loop {
+        let frame = tokio::time::timeout_at(deadline, channel.receive())
+            .await
+            .map_err(|_| INVALID)??;
+        if frame != [0] {
+            return Ok(frame);
+        }
+    }
+}
+
 async fn read_chunked(channel: &mut Channel, kind: u8, byte_len: usize) -> Result<Vec<u8>> {
     if byte_len == 0 || byte_len > MAX_CHUNKED_BYTES {
         return Err(INVALID.into());
     }
     let mut out = Vec::with_capacity(byte_len);
     for idx in 0..byte_len.div_ceil(16) {
-        let mut tail = tokio::time::timeout(Duration::from_secs(4), channel.receive())
-            .await
-            .map_err(|_| INVALID)??;
-        while tail == [0] {
-            tail = tokio::time::timeout(Duration::from_secs(4), channel.receive())
-                .await
-                .map_err(|_| INVALID)??;
-        }
+        let tail = receive_non_heartbeat(channel, Duration::from_secs(4)).await?;
         let [body @ .., k, hi, lo] = tail.as_slice() else {
             return Err(INVALID.into());
         };
@@ -122,14 +127,7 @@ fn decode_chatbox_payload(bytes: &[u8]) -> Result<ChatboxMessage> {
 }
 
 async fn read_float_tail(channel: &mut Channel, expected_slot: u16) -> Result<f32> {
-    let mut tail = tokio::time::timeout(Duration::from_secs(2), channel.receive())
-        .await
-        .map_err(|_| INVALID)??;
-    while tail == [0] {
-        tail = tokio::time::timeout(Duration::from_secs(2), channel.receive())
-            .await
-            .map_err(|_| INVALID)??;
-    }
+    let tail = receive_non_heartbeat(channel, Duration::from_secs(2)).await?;
     let [a, b, c, d, pad @ .., 21, hi2, lo2] = tail.as_slice() else {
         return Err(INVALID.into());
     };
@@ -205,9 +203,7 @@ impl Request {
             3 => Change::Preview,
             6 | 7 => Change::SetParam(ParamValue::Bool(*kind == 7)),
             8 | 9 => {
-                let tail = tokio::time::timeout(Duration::from_secs(2), channel.receive())
-                    .await
-                    .map_err(|_| INVALID)??;
+                let tail = receive_non_heartbeat(channel, Duration::from_secs(2)).await?;
                 let [a, b, c, d, pad @ .., 11, hi2, lo2] = tail.as_slice() else {
                     return Err(INVALID.into());
                 };
@@ -227,9 +223,7 @@ impl Request {
             }
             10 => Change::MenuIcon,
             4 if slot == 0 => {
-                let tail = tokio::time::timeout(Duration::from_secs(2), channel.receive())
-                    .await
-                    .map_err(|_| INVALID)??;
+                let tail = receive_non_heartbeat(channel, Duration::from_secs(2)).await?;
                 let [raw @ .., 5, 0, 0] = tail.as_slice() else {
                     return Err(INVALID.into());
                 };
@@ -369,6 +363,12 @@ pub(super) fn command(
         }
     };
     let check_cam = |rev: u32| check_osc(rev, menu.osc.camera, "camera");
+    let has_looks = !menu.toggles.is_empty()
+        || menu
+            .expression_menu
+            .as_ref()
+            .is_some_and(|m| !m.params.is_empty());
+    let check_looks = |rev: u32| check_osc(rev, has_looks, "avatar toggle");
     let (slot, change) = match action {
         Action::AddPublic { value, revision } => {
             if stale(revision) {
@@ -433,15 +433,22 @@ pub(super) fn command(
             }
             (slot, Change::MenuIcon)
         }
-        Action::RestoreLook { revision } if !stale(revision) => (0, Change::RestoreLook),
-        Action::ApplyLook { slot, revision } if !stale(revision) => (slot, Change::ApplyLook),
-        Action::DeleteLook { slot, revision } if !stale(revision) => (slot, Change::DeleteLook),
+        Action::RestoreLook { revision } => {
+            check_looks(revision)?;
+            (0, Change::RestoreLook)
+        }
+        Action::ApplyLook { slot, revision } => {
+            check_looks(revision)?;
+            (slot, Change::ApplyLook)
+        }
+        Action::DeleteLook { slot, revision } => {
+            check_looks(revision)?;
+            (slot, Change::DeleteLook)
+        }
         Action::SaveLook { name, revision } => {
-            if stale(revision) {
-                return Err(CHANGED.into());
-            }
+            check_looks(revision)?;
             let clean = sanitize_text(&name, 40);
-            if clean.is_empty() || clean.len() > 48 {
+            if clean.is_empty() || clean.len() > 160 {
                 return Err("Enter a look name.".into());
             }
             let len = u16::try_from(clean.len()).map_err(|_| INVALID)?;

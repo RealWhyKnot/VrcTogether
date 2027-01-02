@@ -1,12 +1,53 @@
 use super::{
-    Action, Channel, CompanionSignal, Event, Feedback, INPUT_GAP, Interface, Packet, Pending,
-    Result, Sharing, osc,
+    Action, Change, Channel, CompanionSignal, Event, Feedback, INPUT_GAP, INVALID, Interface,
+    Packet, Pending, Result, Sharing, osc,
 };
 use std::collections::{BTreeMap, HashSet};
 use tokio::time::Instant;
 use vrctogether::{links::Launch, osc::ParamValue};
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum LookOrigin {
+    Owner,
+    Guest,
+}
+
 impl Sharing {
+    pub(super) fn allows_looks(&self) -> bool {
+        !self.menu_params.is_empty() || !self.selected.is_empty()
+    }
+
+    pub(super) async fn handle_guest_look(
+        &mut self,
+        ui: &Interface,
+        channel: &mut Channel,
+        change: Change,
+        index: usize,
+    ) -> Result<()> {
+        if !self.allows_looks() {
+            return Self::reply(ui, channel, Feedback::Denied).await;
+        }
+        match change {
+            Change::RestoreLook => {
+                self.restore_baseline(ui, Some(channel), LookOrigin::Guest)
+                    .await
+            }
+            Change::ApplyLook => {
+                self.apply_look(ui, Some(channel), index, LookOrigin::Guest)
+                    .await
+            }
+            Change::SaveLook(name) => {
+                self.save_look(ui, Some(channel), &name, LookOrigin::Guest)
+                    .await
+            }
+            Change::DeleteLook => {
+                self.delete_look(ui, Some(channel), index, LookOrigin::Guest)
+                    .await
+            }
+            _ => Err(INVALID.into()),
+        }
+    }
+
     pub(super) fn controllable_params(&self) -> Vec<String> {
         if !self.menu_params.is_empty() {
             let mut seen = HashSet::new();
@@ -76,18 +117,31 @@ impl Sharing {
     ) -> Result<()> {
         let looks = self.looks.names(&self.snapshot.id);
         let can_restore = self.can_restore();
-        if !acknowledge && looks == self.last_looks && can_restore == self.last_can_restore {
+        let (wire_looks, wire_restore) = if self.allows_looks() {
+            (looks.clone(), can_restore)
+        } else {
+            (Vec::new(), false)
+        };
+        let wire_changed = wire_looks != self.last_looks || wire_restore != self.last_can_restore;
+        if !acknowledge && !wire_changed {
             return Ok(());
         }
-        self.last_looks = looks.clone();
-        self.last_can_restore = can_restore;
+        self.last_looks = wire_looks.clone();
+        self.last_can_restore = wire_restore;
         ui.emit(Event::Looks {
-            looks: looks.clone(),
+            looks,
             can_restore,
             revision: self.revision,
         })?;
-        if let Some(channel) = channel {
-            Packet::Looks { looks, can_restore }.send(channel).await?;
+        if let Some(channel) = channel
+            && (wire_changed || (acknowledge && self.allows_looks()))
+        {
+            Packet::Looks {
+                looks: wire_looks,
+                can_restore: wire_restore,
+            }
+            .send(channel)
+            .await?;
         }
         Ok(())
     }
@@ -97,10 +151,17 @@ impl Sharing {
         ui: &Interface,
         channel: Option<&mut Channel>,
         name: &str,
+        origin: LookOrigin,
     ) -> Result<()> {
         let values = self.capture_current_look();
-        if let Err(err) = self.looks.save_look(&self.snapshot.id, name, values) {
-            if let Some(channel) = channel {
+        if let Err(err) = self
+            .looks
+            .save_look_async(&self.snapshot.id, name, values)
+            .await
+        {
+            if origin == LookOrigin::Guest
+                && let Some(channel) = channel
+            {
                 return Self::reply(ui, channel, Feedback::Unavailable).await;
             }
             return ui.error(err);
@@ -113,9 +174,12 @@ impl Sharing {
         ui: &Interface,
         channel: Option<&mut Channel>,
         index: usize,
+        origin: LookOrigin,
     ) -> Result<()> {
-        if let Err(err) = self.looks.delete_look(&self.snapshot.id, index) {
-            if let Some(channel) = channel {
+        if let Err(err) = self.looks.delete_look_async(&self.snapshot.id, index).await {
+            if origin == LookOrigin::Guest
+                && let Some(channel) = channel
+            {
                 return Self::reply(ui, channel, Feedback::Unavailable).await;
             }
             return ui.error(err);
@@ -155,21 +219,28 @@ impl Sharing {
         ui: &Interface,
         channel: Option<&mut Channel>,
         index: usize,
+        origin: LookOrigin,
     ) -> Result<()> {
         let Some(look) = self.looks.get(&self.snapshot.id, index).cloned() else {
-            if let Some(channel) = channel {
+            if origin == LookOrigin::Guest
+                && let Some(channel) = channel
+            {
                 return Self::reply(ui, channel, Feedback::Unavailable).await;
             }
             return Ok(());
         };
         let queued = self.queue_target_map(&look.values);
-        if let Some(channel) = channel {
-            let status = if queued {
-                Feedback::Updated
-            } else {
-                Feedback::Unchanged
-            };
+        let status = if queued {
+            Feedback::Updated
+        } else {
+            Feedback::Unchanged
+        };
+        if origin == LookOrigin::Guest
+            && let Some(channel) = channel
+        {
             Self::reply(ui, channel, status).await?;
+        } else {
+            ui.emit(Event::Feedback { result: status })?;
         }
         Ok(())
     }
@@ -178,16 +249,21 @@ impl Sharing {
         &mut self,
         ui: &Interface,
         channel: Option<&mut Channel>,
+        origin: LookOrigin,
     ) -> Result<()> {
         let target = self.baseline.clone();
         let queued = self.queue_target_map(&target);
-        if let Some(channel) = channel {
-            let status = if queued {
-                Feedback::Updated
-            } else {
-                Feedback::Unchanged
-            };
+        let status = if queued {
+            Feedback::Updated
+        } else {
+            Feedback::Unchanged
+        };
+        if origin == LookOrigin::Guest
+            && let Some(channel) = channel
+        {
             Self::reply(ui, channel, status).await?;
+        } else {
+            ui.emit(Event::Feedback { result: status })?;
         }
         Ok(())
     }
@@ -232,21 +308,23 @@ impl Sharing {
     ) -> Result<Option<Action>> {
         match action {
             Action::SaveLook { name, revision } if revision == self.revision => {
-                self.save_look(ui, Some(channel), &name).await?;
+                self.save_look(ui, Some(channel), &name, LookOrigin::Owner)
+                    .await?;
                 Ok(None)
             }
             Action::ApplyLook { slot, revision } if revision == self.revision => {
-                self.apply_look(ui, Some(channel), usize::from(slot))
+                self.apply_look(ui, Some(channel), usize::from(slot), LookOrigin::Owner)
                     .await?;
                 Ok(None)
             }
             Action::DeleteLook { slot, revision } if revision == self.revision => {
-                self.delete_look(ui, Some(channel), usize::from(slot))
+                self.delete_look(ui, Some(channel), usize::from(slot), LookOrigin::Owner)
                     .await?;
                 Ok(None)
             }
             Action::RestoreLook { revision } if revision == self.revision => {
-                self.restore_baseline(ui, Some(channel)).await?;
+                self.restore_baseline(ui, Some(channel), LookOrigin::Owner)
+                    .await?;
                 Ok(None)
             }
             Action::PushHome { link, name } => {

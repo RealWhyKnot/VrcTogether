@@ -27,7 +27,7 @@ pub(super) struct SavedLook {
     pub values: BTreeMap<String, ParamValue>,
 }
 
-#[derive(Serialize, Deserialize, Default)]
+#[derive(Serialize, Deserialize, Default, Clone)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct StoredLooks {
     avatars: BTreeMap<AvatarId, Vec<SavedLook>>,
@@ -77,12 +77,12 @@ impl LookStore {
         self.data.avatars.get(avatar)?.get(index)
     }
 
-    pub fn save_look(
-        &mut self,
+    fn prepare_save(
+        &self,
         avatar: &AvatarId,
         raw_name: &str,
         values: BTreeMap<String, ParamValue>,
-    ) -> Result<()> {
+    ) -> Result<StoredLooks> {
         let name = clean_name(raw_name)?;
         if values.is_empty() || values.len() > MAX_PARAMS_PER_LOOK {
             return Err("No toggles available to save in this look.".into());
@@ -90,7 +90,8 @@ impl LookStore {
         if !self.data.avatars.contains_key(avatar) && self.data.avatars.len() >= MAX_AVATARS {
             return Err("Look storage is full. Remove an old look first.".into());
         }
-        let list = self.data.avatars.entry(avatar.clone()).or_default();
+        let mut next = self.data.clone();
+        let list = next.avatars.entry(avatar.clone()).or_default();
         if let Some(existing) = list.iter_mut().find(|l| l.name.eq_ignore_ascii_case(&name)) {
             existing.name = name;
             existing.values = values;
@@ -100,30 +101,64 @@ impl LookStore {
             }
             list.push(SavedLook { name, values });
         }
-        self.persist()
+        Ok(next)
     }
 
-    pub fn delete_look(&mut self, avatar: &AvatarId, index: usize) -> Result<bool> {
-        let Some(list) = self.data.avatars.get_mut(avatar) else {
-            return Ok(false);
-        };
-        if index >= list.len() {
-            return Ok(false);
+    fn prepare_delete(&self, avatar: &AvatarId, index: usize) -> Option<StoredLooks> {
+        let existing = self.data.avatars.get(avatar)?;
+        if index >= existing.len() {
+            return None;
         }
-        list.remove(index);
-        if list.is_empty() {
-            self.data.avatars.remove(avatar);
+        let mut next = self.data.clone();
+        if let Some(list) = next.avatars.get_mut(avatar) {
+            list.remove(index);
+            if list.is_empty() {
+                next.avatars.remove(avatar);
+            }
         }
-        self.persist()?;
-        Ok(true)
+        Some(next)
     }
 
-    fn persist(&self) -> Result<()> {
-        let temp = sealed::seal(&self.path, self.purpose.as_bytes(), LIMIT, &self.data)
-            .map_err(|_| SAVE_ERR)?;
-        temp.persist(&self.path).map_err(|_| SAVE_ERR)?;
+    pub async fn save_look_async(
+        &mut self,
+        avatar: &AvatarId,
+        raw_name: &str,
+        values: BTreeMap<String, ParamValue>,
+    ) -> Result<()> {
+        let next = self.prepare_save(avatar, raw_name, values)?;
+        let path = self.path.clone();
+        let purpose = self.purpose.clone();
+        let saved = tokio::task::spawn_blocking(move || {
+            persist_stored(&path, &purpose, &next)?;
+            Ok::<_, String>(next)
+        })
+        .await
+        .map_err(|_| SAVE_ERR)??;
+        self.data = saved;
         Ok(())
     }
+
+    pub async fn delete_look_async(&mut self, avatar: &AvatarId, index: usize) -> Result<bool> {
+        let Some(next) = self.prepare_delete(avatar, index) else {
+            return Ok(false);
+        };
+        let path = self.path.clone();
+        let purpose = self.purpose.clone();
+        let saved = tokio::task::spawn_blocking(move || {
+            persist_stored(&path, &purpose, &next)?;
+            Ok::<_, String>(next)
+        })
+        .await
+        .map_err(|_| SAVE_ERR)??;
+        self.data = saved;
+        Ok(true)
+    }
+}
+
+fn persist_stored(path: &Path, purpose: &str, data: &StoredLooks) -> Result<()> {
+    let temp = sealed::seal(path, purpose.as_bytes(), LIMIT, data).map_err(|_| SAVE_ERR)?;
+    temp.persist(path).map_err(|_| SAVE_ERR)?;
+    Ok(())
 }
 
 fn valid_store(store: &StoredLooks) -> bool {

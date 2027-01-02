@@ -219,10 +219,6 @@ impl Sharing {
             .await;
         }
         match request.change {
-            Change::RestoreLook => return self.restore_baseline(ui, Some(channel)).await,
-            Change::ApplyLook => return self.apply_look(ui, Some(channel), index).await,
-            Change::SaveLook(name) => return self.save_look(ui, Some(channel), &name).await,
-            Change::DeleteLook => return self.delete_look(ui, Some(channel), index).await,
             Change::PushHome(link, name) => {
                 self.handle_remote_home(ui, link, name);
                 return Ok(());
@@ -343,12 +339,14 @@ impl Sharing {
                 ui.permission.apply(|| self.device.wear(&avatar.id))?;
                 return self.wearing(ui, channel, avatar.id.clone()).await;
             }
-            Change::Preview
-            | Change::MenuIcon
-            | Change::RestoreLook
+            change @ (Change::RestoreLook
             | Change::ApplyLook
             | Change::SaveLook(_)
-            | Change::DeleteLook
+            | Change::DeleteLook) => {
+                return self.handle_guest_look(ui, channel, change, index).await;
+            }
+            Change::Preview
+            | Change::MenuIcon
             | Change::PushHome(_, _)
             | Change::PushRoom(_, _)
             | Change::SetHeight(_)
@@ -430,8 +428,7 @@ impl Sharing {
                 let link = ui
                     .link_id
                     .as_deref()
-                    .and_then(|id| ui.store.get(id).ok().flatten())
-                    .or_else(|| ui.store.link().ok().flatten())
+                    .map_or_else(|| ui.store.link(), |id| ui.store.get(id))?
                     .ok_or(INVALID)?;
                 self.selected = link.access.as_ref().ok_or(INVALID)?.selection(&next);
             } else if switched_avatar {
